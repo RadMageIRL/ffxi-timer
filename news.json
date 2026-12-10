@@ -1,6 +1,16 @@
 {
   "topics": [
     {
+      "title": "The FFXI Adventurers' Survey 2026 results are in!",
+      "link": "https://sqex.to/AE0ir",
+      "date": "2026-12-10T08:00:00.000Z"
+    },
+    {
+      "title": "The December Version Update Has Landed!",
+      "link": "https://sqex.to/bUxjE",
+      "date": "2026-12-10T05:00:00.000Z"
+    },
+    {
       "title": "Starlight Celebration",
       "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40524/detail.html",
       "date": "2026-12-09T08:03:00.000Z"
@@ -19,23 +29,18 @@
       "title": "A New, Simpler Name for FINAL FANTASY XI",
       "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40511/detail.html",
       "date": "2026-12-09T08:00:00.000Z"
-    },
-    {
-      "title": "Announcing the December 2026 Login Campaign",
-      "link": "https://sqex.to/PfyVx",
-      "date": "2026-12-04T08:00:00.000Z"
-    },
-    {
-      "title": "Announcing the December Version Update",
-      "link": "https://sqex.to/YtJFO",
-      "date": "2026-12-03T08:00:00.000Z"
     }
   ],
   "information": [
     {
+      "title": "FINAL FANTASY XI Updated (Dec. 9)",
+      "link": "https://www.playonline.com/ff11us/polnews/news27838.shtml",
+      "date": "2026-12-10T05:53:22.000Z"
+    },
+    {
       "title": "All Worlds Maintenance (Dec. 9)",
       "link": "https://www.playonline.com/ff11us/polnews/news27835.shtml",
-      "date": "2026-12-08T05:00:17.000Z"
+      "date": "2026-12-08T05:00:07.000Z"
     },
     {
       "title": "Recovery from PlayOnline Viewer Issue (Nov. 30)",
@@ -46,11 +51,6 @@
       "title": "FINAL FANTASY XI Updated (Nov. 18)",
       "link": "https://www.playonline.com/ff11us/polnews/news27827.shtml",
       "date": "2026-11-19T05:00:13.000Z"
-    },
-    {
-      "title": "FINAL FANTASY XI Updated (Nov. 9)",
-      "link": "https://www.playonline.com/ff11us/polnews/news27819.shtml",
-      "date": "2026-11-10T05:44:26.000Z"
     },
     {
       "title": "All Worlds Maintenance (Nov. 9): Extended",
