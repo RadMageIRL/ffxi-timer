@@ -1,6 +1,11 @@
 {
   "topics": [
     {
+      "title": "New Year's in Vana'diel Support & Equipment Upgrade Campaign",
+      "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40530/detail.html",
+      "date": "2026-12-11T08:00:00.000Z"
+    },
+    {
       "title": "The FFXI Adventurers' Survey 2026 results are in!",
       "link": "https://sqex.to/AE0ir",
       "date": "2026-12-10T08:00:00.000Z"
@@ -24,14 +29,14 @@
       "title": "The FINAL FANTASY XI Installer Has Been Updated!",
       "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40521/detail.html",
       "date": "2026-12-09T08:01:00.000Z"
-    },
-    {
-      "title": "A New, Simpler Name for FINAL FANTASY XI",
-      "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40511/detail.html",
-      "date": "2026-12-09T08:00:00.000Z"
     }
   ],
   "information": [
+    {
+      "title": "FINAL FANTASY XI Updated (Dec. 11)",
+      "link": "https://www.playonline.com/ff11us/polnews/news27841.shtml",
+      "date": "2026-12-11T09:13:06.000Z"
+    },
     {
       "title": "FINAL FANTASY XI Updated (Dec. 9)",
       "link": "https://www.playonline.com/ff11us/polnews/news27838.shtml",
@@ -51,11 +56,6 @@
       "title": "FINAL FANTASY XI Updated (Nov. 18)",
       "link": "https://www.playonline.com/ff11us/polnews/news27827.shtml",
       "date": "2026-11-19T05:00:13.000Z"
-    },
-    {
-      "title": "All Worlds Maintenance (Nov. 9): Extended",
-      "link": "https://www.playonline.com/ff11us/polnews/news27822.shtml",
-      "date": "2026-11-08T05:00:34.000Z"
     }
   ]
 }
