@@ -1,6 +1,11 @@
 {
   "topics": [
     {
+      "title": "Announcing the Wildskeeper Reive Campaign - PLUS!",
+      "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40543/detail.html",
+      "date": "2026-12-21T08:00:00.000Z"
+    },
+    {
       "title": "More Strange Happenings in Vana'diel",
       "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40539/detail.html",
       "date": "2026-12-16T08:01:00.000Z"
@@ -24,14 +29,14 @@
       "title": "The December Version Update Has Landed!",
       "link": "https://sqex.to/bUxjE",
       "date": "2026-12-10T05:00:00.000Z"
-    },
-    {
-      "title": "Starlight Celebration",
-      "link": "https://www.playonline.com/pcd2/topics/ff11us/detail/40524/detail.html",
-      "date": "2026-12-09T08:03:00.000Z"
     }
   ],
   "information": [
+    {
+      "title": "World Transfer Maintenance (Dec. 22)",
+      "link": "https://www.playonline.com/ff11us/polnews/news27853.shtml",
+      "date": "2026-12-21T07:40:08.000Z"
+    },
     {
       "title": "Account Management System Maintenance (Dec. 21)",
       "link": "https://www.playonline.com/ff11us/polnews/news27850.shtml",
@@ -51,11 +56,6 @@
       "title": "FINAL FANTASY XI Updated (Dec. 11)",
       "link": "https://www.playonline.com/ff11us/polnews/news27841.shtml",
       "date": "2026-12-11T09:13:06.000Z"
-    },
-    {
-      "title": "FINAL FANTASY XI Updated (Dec. 9)",
-      "link": "https://www.playonline.com/ff11us/polnews/news27838.shtml",
-      "date": "2026-12-10T05:53:22.000Z"
     }
   ]
 }
