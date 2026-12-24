@@ -3,15 +3,12 @@
 // saved data from v0.8, and checks that it loads every file without errors and that the main controls work.
 //
 //   node tests/smoke.mjs        (CHROME=<path> picks the browser; otherwise the usual install paths are tried)
-import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { join, dirname, normalize } from 'node:path';
-import { tmpdir } from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { launch, serve, root, sleep } from './browser.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export { serve };
 export const FIXTURE = JSON.parse(readFileSync(join(root, 'tests/fixtures/v0.8-storage.json'), 'utf8'));
 
 // The checks run inside the page. Each returns a list of [name, passed, detail].
@@ -102,22 +99,6 @@ export const fixtureStorage = (f) => ({ ffxi_timer_settings: JSON.stringify(f.se
 // Messages browsers log that say nothing about the page: audio blocked until a click.
 export const harmless = (text) => /AudioContext|autoplay/i.test(text);
 
-// The repo over http on 127.0.0.1, recording every request and its status.
-export async function serve(dir = root) {
-  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png' };
-  const requests = [];
-  const server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^[\\/]+/, '') || 'index.html';
-    let status = 404, body = 'not found';
-    if (path === 'favicon.ico') status = 204;
-    else if (!path.startsWith('..')) { try { body = readFileSync(join(dir, path)); status = 200; } catch (e) {} }
-    requests.push({ path: req.url, status });
-    res.writeHead(status, status === 200 ? { 'content-type': types[path.slice(path.lastIndexOf('.'))] || 'application/octet-stream', 'cache-control': 'no-store' } : {});
-    res.end(status === 204 ? undefined : body);
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}/`, requests, close: () => server.close() };
-}
 // Every file index.html loads came back, and nothing else was asked for apart from the favicon.
 export function requestCheck(requests) {
   const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -127,50 +108,15 @@ export function requestCheck(requests) {
   return ['every script and the stylesheet load, and nothing else is requested', missing.length === 0 && extra.length === 0, JSON.stringify({ missing, extra })];
 }
 
-async function chrome() {
-  const paths = [process.env.CHROME, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-    'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean);
-  const bin = paths.find((p) => existsSync(p));
-  if (!bin) throw new Error('no Chrome found; set CHROME to its path');
-  const profile = mkdtempSync(join(tmpdir(), 'ffxi-smoke-'));
-  const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--window-size=1366,900'];
-  if (process.env.CI) args.push('--no-sandbox'); // Linux runners don't allow Chrome's sandbox
-  const proc = spawn(bin, [...args, 'about:blank'], { stdio: 'ignore' });
-  let port;
-  for (let i = 0; i < 150 && !port; i++) { await sleep(200); try { port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) {} }
-  if (!port) throw new Error('Chrome did not start');
-  let page;
-  for (let i = 0; i < 50 && !page; i++) { try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch (e) {} if (!page) await sleep(200); }
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-  let id = 0;
-  const pending = new Map(), errors = [];
-  ws.onmessage = (m) => {
-    const msg = JSON.parse(m.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-    if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
-    if (msg.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(msg.params.type)) errors.push(`console.${msg.params.type}: ${msg.params.args.map((a) => a.value ?? a.description).join(' ')}`);
-    if (msg.method === 'Log.entryAdded' && ['error', 'warning'].includes(msg.params.entry.level)) errors.push(`${msg.params.entry.level}: ${msg.params.entry.text}`);
-  };
-  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
-  await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable');
-  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  return {
-    name: 'Chrome',
-    errors,
-    async load(url, wait = 1800) { await send('Page.navigate', { url }); await sleep(wait); },
-    async evaluate(body) {
-      const r = await send('Runtime.evaluate', { expression: `(async () => { ${body} })()`, awaitPromise: true, returnByValue: true });
-      if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text);
-      return r.result.result.value;
-    },
-    async close() { try { await send('Browser.close'); } catch (e) {} await sleep(300); proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch (e) {} },
-  };
-}
+// A moment when none of the alarms in the v0.8 data comes due for several minutes. Those alarms have Discord on
+// and a made-up webhook, so on the real clock the page would try to post whenever a run met one of them.
+export const FIXTURE_CLOCK = Date.UTC(2026, 9, 24, 12, 0);
 
-// The whole run against one browser driver: { load, evaluate, errors, close }.
-export async function run(browser, site) {
+// The whole run against one browser tab: { load, evaluate, clock, errors } and `sent`, the list its guard
+// keeps of requests meant for other sites. A driver without that guard is turned away, since the saved data
+// has a webhook in it.
+export async function run(browser, site, { fixtureClock = FIXTURE_CLOCK } = {}) {
+  if (!Array.isArray(browser.sent)) throw new Error('this browser driver has no guard against reaching other sites; see tests/browser.mjs');
   const results = [];
   const record = (list) => { for (const r of list) results.push(r); };
   await browser.load(site.url, 600);
@@ -183,8 +129,11 @@ export async function run(browser, site) {
   record(await browser.evaluate(CHECKS.reload));
   const setup = fixtureStorage(FIXTURE);
   await browser.evaluate(`localStorage.clear(); ${Object.entries(setup).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join(' ')} return 1`);
+  await browser.clock(fixtureClock);
   await browser.load(site.url);
   record(await browser.evaluate(CHECKS.fixture(FIXTURE)));
+  await browser.clock(null);
+  results.push(['no request is made to Discord or any other site', browser.sent.length === 0, browser.sent.map((r) => `${r.method} ${r.url}`).join(', ')]);
   const errors = browser.errors.filter((e) => !harmless(e));
   results.push(['no errors or warnings in the console', errors.length === 0, errors.slice(0, 3).join(' | ')]);
   return results;
@@ -194,8 +143,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const site = await serve();
   let browser, failed = 0;
   try {
-    browser = await chrome();
-    for (const [name, pass, detail] of await run(browser, site)) {
+    browser = await launch();
+    const tab = Object.assign(await browser.tab(), { sent: browser.sent });
+    for (const [name, pass, detail] of await run(tab, site)) {
       if (!pass) failed++;
       console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}${pass || !detail ? '' : `: ${detail}`}`);
     }

@@ -2,7 +2,7 @@
 // Reference values come from sources independent of this code: the server's epoch, the anchors
 // in Pyogenes' timer, BG Wiki's moon table and the in-game ferry timekeeper schedules.
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const V = createRequire(import.meta.url)('../vana.js');
@@ -1109,6 +1109,33 @@ test("the README's links to files in the repo point at files that exist", () => 
   const local = [...repoFile('README.md').matchAll(/\]\(([^)#]+)\)/g)].map((m) => m[1]).filter((p) => !/^https?:/.test(p));
   assert.ok(local.length >= 3);
   for (const p of local) assert.ok(existsSync(new URL(`../${p}`, import.meta.url)), p);
+});
+
+test('the browser tests start a browser in one place only, the one that keeps them from reaching other sites', () => {
+  for (const f of readdirSync(new URL('.', import.meta.url)).filter((n) => n.endsWith('.mjs') && n !== 'browser.mjs' && n !== 'run.mjs')) {
+    assert.doesNotMatch(repoFile(`tests/${f}`), /child_process|remote-debugging|playwright|puppeteer/, f);
+  }
+  const driver = repoFile('tests/browser.mjs');
+  assert.match(driver, /\n  args\.push\(`--host-resolver-rules=MAP \* ~NOTFOUND , EXCLUDE \$\{HERE\}\$\{without === 'resolver' \? ' , EXCLUDE localhost' : ''\}`\);/);
+  assert.match(driver, /'Fetch\.enable', \{ patterns: \[\{ urlPattern: '\*' \}\] \}/);
+});
+test('the weather text calls the forecast likely, never a schedule or a certainty, and every server has a note on it', () => {
+  const app = repoFile('app.js'), texts = [html, repoFile('README.md')];
+  for (const t of texts) {
+    assert.doesNotMatch(t, /switches among|moves among|forecast of odds|not a promise/);
+    assert.match(t, /likely that day,? (but )?not certain/);
+    assert.match(t, /other weather can come up too/);
+  }
+  assert.match(html, /id="wx-server-note"/);
+  const notes = /\n    wx: \{([\s\S]*?)\n    \},/.exec(app)[1];
+  for (const id of Object.keys(V.SERVERS)) assert.match(notes, new RegExp(`\\b${id}: `), id);
+  assert.match(app, /No day in the forecast has these conditions together/);
+});
+test('the HorizonXI note on Dynamis gives both limits', () => {
+  for (const f of ['app.js', 'README.md']) assert.match(repoFile(f), /two entries a week for each character,? and three for an account/, f);
+});
+test('the page and the README do not promise hourly news', () => {
+  for (const f of ['app.js', 'index.html', 'README.md']) assert.doesNotMatch(repoFile(f), /(checks|checked|new ones|refreshes it) every hour/, f);
 });
 
 console.log(`${passed} passed, ${failed} failed`);

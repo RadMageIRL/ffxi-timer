@@ -1,5 +1,5 @@
 # Runs the tests on every push and pull request. No packages are installed: the unit tests need only
-# Node, and the smoke test drives the Chrome that GitHub's Ubuntu runners come with.
+# Node, and the browser tests drive the Chrome that GitHub's Ubuntu runners come with.
 name: Tests
 
 on:
@@ -27,6 +27,7 @@ jobs:
 
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,3 +35,5 @@ jobs:
           node-version: 24
       - name: Browser smoke test in Chrome
         run: node tests/smoke.mjs
+      - name: Browser tests of dates, focus, storage and alarms
+        run: node tests/app.mjs

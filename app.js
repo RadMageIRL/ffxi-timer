@@ -31,8 +31,11 @@
 
   // ---- Storage (every access guarded: private windows and blocked storage throw) ----
   const SETTINGS_KEY = 'ffxi_timer_settings', ALARMS_KEY = 'ffxi_timer_alarms', THEME_KEY = 'ffxi_timer_theme';
-  const read = (key) => { try { return localStorage.getItem(key); } catch (e) { return null; } };
-  const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} };
+  // null when nothing is stored, undefined when the browser won't say.
+  const read = (key) => { try { return localStorage.getItem(key); } catch (e) { return undefined; } };
+  // False when the browser refused: storage is full, blocked or switched off.
+  const write = (key, text) => { try { localStorage.setItem(key, text); return true; } catch (e) { return false; } };
+  const save = (key, value) => write(key, JSON.stringify(value));
   const { EMPTY_QUERY, DEFAULTS } = S, STORE = S.context(V);
   // Saved data goes through store.js before anything uses it. When something had to be repaired, the
   // text as it was is kept under a _backup key and the repaired copy is saved, so the next load starts
@@ -87,27 +90,50 @@
     refreshControls();
     return true;
   }
+  // What this tab could not save. Its base then stays at what is stored, so the change still counts as a
+  // change: reading storage again can't undo it, and the next save that works takes it along. The player is
+  // told, and the page tries again now and then (see tick).
+  const unsaved = new Set(), RETRY = 30000;
+  let triedAt = 0;
+  function noteSave(name, saved) {
+    triedAt = performance.now();
+    if (saved !== unsaved.has(name)) return;
+    if (saved) unsaved.delete(name); else unsaved.add(name);
+    paintUnsaved();
+  }
+  const pending = (name) => saving.has(name) || unsaved.has(name);
+  function retrySaves() {
+    if (unsaved.has('settings')) queueSave('settings', commitSettings);
+    if (unsaved.has('alarms')) queueSave('alarms', commitAlarms);
+    if (unsaved.has('theme')) saveTheme();
+  }
   function persist() { gen++; queueSave('settings', commitSettings); }
   function commitSettings() {
     const text = read(SETTINGS_KEY);
     let next = settings;
     if (text != null && text !== sync.settingsText) {
-      next = S.mergeSettings(sync.settings, settings, S.checkSettings(S.parse(text), STORE).value);
+      const theirs = S.checkSettings(S.parse(text), STORE).value;
+      next = S.mergeSettings(sync.settings, settings, theirs);
       takeSettings(next);
+      rebase(text, theirs);
     }
-    const out = JSON.stringify(next);
-    try { localStorage.setItem(SETTINGS_KEY, out); } catch (e) {}
-    sync.settingsText = out;
-    sync.settings = clone(settings);
+    const out = JSON.stringify(next), saved = write(SETTINGS_KEY, out);
+    if (saved) { sync.settingsText = out; sync.settings = clone(settings); }
+    noteSave('settings', saved);
   }
-  // Another tab saved settings. With a save of this tab's still waiting, the base stays as it was, so
-  // that save still sees this tab's change as a change.
+  // The base moves to what another tab stored; what this tab has yet to save still differs from it.
+  function rebase(text, theirs) {
+    sync.settingsText = text;
+    for (const k of S.SHARED) sync.settings[k] = clone(theirs[k]);
+  }
+  // Another tab saved settings. Storage that can't be read has no news.
   function pullSettings() {
     const text = read(SETTINGS_KEY);
-    if (text === sync.settingsText) return;
-    sync.settingsText = text;
-    takeSettings(S.checkSettings(S.parse(text), STORE).value);
-    if (!saving.has('settings')) sync.settings = clone(settings);
+    if (text === undefined || text === sync.settingsText) return;
+    const theirs = S.checkSettings(S.parse(text), STORE).value;
+    takeSettings(theirs);
+    rebase(text, theirs);
+    if (!pending('settings')) sync.settings = clone(settings);
   }
 
   // ---- Formatting ----
@@ -168,14 +194,63 @@
     return b;
   }
 
-  // Rebuild a tbody only when its key changes or its contents expire; rows keep an update(now).
+  // ---- Rebuilding a list under the player's hands ----
+  // Lists are rebuilt whenever a setting changes or a row runs out, so two things have to survive it.
+  // A date being typed, or a button being pressed: its list waits until that is over.
+  let typing = null, pressed = null; // typing: { input, finish } of a date box, see dateBox
+  const inUse = (box) => box.contains(typing && typing.input) || box.contains(pressed);
+  window.addEventListener('pointerdown', (e) => { pressed = e.target instanceof Node ? e.target : null; }, true);
+  for (const over of ['pointerup', 'pointercancel', 'contextmenu']) window.addEventListener(over, () => { pressed = null; }, true);
+  window.addEventListener('blur', () => { pressed = null; });
+  // And the keyboard's place: the same control in the same row gets the focus again. When its row is gone
+  // that is the row now in its place, and when nothing is left, the panel. The page never scrolls for it.
+  const CONTROLS = 'a[href], button, input, select';
+  const nameOf = (e) => e.getAttribute('aria-label') || e.textContent;
+  const controlsIn = (box) => [...box.querySelectorAll(CONTROLS)].filter((e) => !e.disabled && e.getClientRects().length);
+  function placeIn(box) {
+    const e = document.activeElement;
+    if (!e || e === box || !box.contains(e)) return null;
+    const tr = e.closest('tr'), row = tr && tr.parentNode === box ? tr : null;
+    return { row, id: row && row._id, at: row ? [...box.children].indexOf(row) : 0, onRow: e === row, name: nameOf(e), spot: e.dataset.spot, index: controlsIn(row || box).indexOf(e) };
+  }
+  function focusPlace(box, place) {
+    const rows = [...box.children];
+    const row = place.row ? rows.find((r) => place.id != null && r._id === place.id) || rows[Math.min(place.at, rows.length - 1)] : box;
+    const list = row ? controlsIn(row) : [], same = list.filter((e) => nameOf(e) === place.name);
+    focusOn((place.onRow && row && row.tabIndex >= 0 && row) || (same.includes(list[place.index]) ? list[place.index] : same[0])
+      || (place.spot && list.find((e) => e.dataset.spot === place.spot)) || list[Math.min(Math.max(place.index, 0), list.length - 1)] || box.closest('.panel, .card'));
+  }
+  // Focus without scrolling, and without the card an NM's name opens when the player moves to it.
+  function focusOn(e) {
+    if (!e) return;
+    if (e.matches('.panel, .card, .hero')) e.setAttribute('tabindex', '-1');
+    const x = scrollX, y = scrollY;
+    card.refocusing = true;
+    e.focus({ preventScroll: true });
+    card.refocusing = false;
+    if (scrollX !== x || scrollY !== y) scrollTo({ left: x, top: y, behavior: 'instant' }); // a date box in Chrome scrolls anyway
+  }
+  function refill(box, nodes) {
+    const place = placeIn(box);
+    box.replaceChildren(...nodes);
+    if (place) focusPlace(box, place);
+  }
+
+  // Rebuild a tbody only when its key changes or its contents expire; rows keep an update(now), and an id
+  // where the list can change order or lose rows.
   function liveRows(tbody, key, now, build) {
-    if (tbody._key !== key || now >= tbody._expires) {
+    let place = null;
+    if ((tbody._key !== key || now >= tbody._expires) && !inUse(tbody)) {
       const { rows, expires = Infinity } = build();
       tbody._key = key; tbody._expires = expires; tbody._rows = rows;
+      for (const r of rows) r.tr._id = r.id;
+      place = placeIn(tbody);
       tbody.replaceChildren(...rows.map((r) => r.tr));
     }
     for (const r of tbody._rows) r.update?.(now);
+    // Only now that the rows have their final height: the browser holds a focused element still when what
+    // is above it changes size, by moving the page.
+    if (place) focusPlace(tbody, place);
   }
   const emptyRow = (cols, text) => ({ tr: el('tr', { class: 'empty' }, el('td', { colspan: cols, text })) });
   // An "In" cell for a span of time: a countdown to its start, or how long is left once it began.
@@ -234,20 +309,25 @@
   function saveAlarms() { alarmGen++; queueSave('alarms', commitAlarms); }
   function commitAlarms() {
     const text = read(ALARMS_KEY);
-    if (text != null && text !== sync.alarmsText) { takeAlarms(S.mergeAlarms(sync.alarms, alarms, S.checkAlarms(S.parse(text), STORE, settings).value)); alarmGen++; refreshBells(); }
-    const out = JSON.stringify(alarms);
-    try { localStorage.setItem(ALARMS_KEY, out); } catch (e) {}
-    sync.alarmsText = out;
-    sync.alarms = clone(alarms);
+    if (text != null && text !== sync.alarmsText) adoptAlarms(text);
+    const out = JSON.stringify(alarms), saved = write(ALARMS_KEY, out);
+    if (saved) { sync.alarmsText = out; sync.alarms = clone(alarms); }
+    noteSave('alarms', saved);
+  }
+  // Takes in the alarms another tab stored, which become the base; what this tab has yet to save stays on top.
+  function adoptAlarms(text) {
+    const theirs = S.checkAlarms(S.parse(text), STORE, settings).value;
+    takeAlarms(S.mergeAlarms(sync.alarms, alarms, theirs));
+    sync.alarmsText = text;
+    sync.alarms = clone(usable(theirs));
+    alarmGen++;
+    refreshBells();
   }
   function pullAlarms() {
     const text = read(ALARMS_KEY);
-    if (text === sync.alarmsText) return;
-    sync.alarmsText = text;
-    takeAlarms(S.mergeAlarms(sync.alarms, alarms, S.checkAlarms(S.parse(text), STORE, settings).value));
-    if (!saving.has('alarms')) sync.alarms = clone(alarms);
-    alarmGen++;
-    refreshBells();
+    if (text === undefined || text === sync.alarmsText) return;
+    adoptAlarms(text);
+    if (!pending('alarms')) sync.alarms = clone(alarms);
   }
   // Alarms whose next event comes from a shared setting that changed re-arm: NM alarms on a new kill
   // time, timer alarms on a new start or another server's waits, guild alarms when guild holidays
@@ -281,7 +361,8 @@
       if (!runtime.has(id)) arm(a, now + a.lead * 60000);
       const r = runtime.get(id);
       if (!r || now < r.due) return;
-      if (now < r.event && alarmTab) deliver(a, r.event);
+      // Other tabs can't know an alarm this tab could not save, so this tab delivers it itself.
+      if (now < r.event && (alarmTab || unsaved.has('alarms'))) deliver(a, r.event);
       if (alarms.includes(a)) arm(a, r.event); // unless reading storage just replaced it
     });
   }
@@ -469,6 +550,23 @@
     $('toasts').append(t);
     setTimeout(() => t.remove(), 9000);
   }
+  // Something could not be saved: a notice that stays until it is closed or a save works again, and a line
+  // under the alarms while any of them are only in this tab.
+  let unsavedNote = null;
+  function paintUnsaved() {
+    $('alarm-unsaved').hidden = !unsaved.has('alarms');
+    if (unsaved.size && !unsavedNote) {
+      let from = null; // where the keyboard was, to go back to when the notice is closed
+      unsavedNote = el('div', { class: 'toast', role: 'alert' }, el('strong', { text: 'Not saved' }),
+        'This browser is not letting the page save. Your changes and alarms work while this tab stays open, and are lost when it closes or reloads. The page keeps trying. ',
+        el('button', { class: 'button small', type: 'button', onfocus: (e) => { from = e.relatedTarget; }, onclick: () => { unsavedNote.remove(); if (from && from.isConnected) focusOn(from); } }, 'Close'));
+      $('toasts').append(unsavedNote);
+    } else if (!unsaved.size && unsavedNote) {
+      unsavedNote.remove();
+      unsavedNote = null;
+      toast('Saved again', 'Your changes and alarms are saved in this browser.');
+    }
+  }
 
   // ---- Hero: clock, moon, resets ----
   // Lit part of the moon: a semicircle on the lit side closed by an elliptical terminator.
@@ -550,7 +648,7 @@
       el('td', { class: 'hide-sm' }, lands, landsLocal),
       el('td', { class: 'c-bell' }, bell(`route:${r.id}`, `Alarm before ${r.from} to ${r.to} departs`)),
     );
-    return { tr, update(now) {
+    return { tr, id: r.id, update(now) {
       const s = V.routeStatus(r, now);
       chip.hidden = s.state === 'away';
       setClass(chip, `state ${s.state}`);
@@ -620,7 +718,7 @@
       el('td', { class: 'hide-sm', text: countdown(trip.lands - trip.departs) }),
       el('td', {}, chip, ' ', inText),
       el('td', { class: 'c-bell' }, bell(`route:${first.route.id}`, `Alarm before ${first.route.from} to ${first.route.to} departs`)));
-    return { tr, update(n) {
+    return { tr, id: `${first.route.id}@${trip.departs}`, update(n) {
       const s = V.routeStatus(first.route, n), boarding = s.state === 'boarding' && s.departs === first.departs;
       chip.hidden = !boarding;
       tr.classList.toggle('live', boarding);
@@ -638,12 +736,17 @@
 
   // ---- Server rules ----
   // The pill picks whose rules apply where servers are known to differ: guild holidays, the Dynamis
-  // wait, the timers offered and the obi note. NM and fishing details are LandSandBoat's whichever is
+  // wait, the timers offered, and the obi and weather notes. NM and fishing details are LandSandBoat's whichever is
   // picked, and those panels say so when another server is.
   const server = (s = settings) => V.SERVERS[s.server] || V.SERVERS.retail;
   // Retail has no guild holidays; elsewhere they are a server setting, so Guild holidays turns them on.
   const holidaysOn = (s = settings) => server(s).holidays && s.guildHolidays;
+  const OLDER_LSB = "LandSandBoat servers from before the December 2026 weather update stay with a day's three weathers: the usual about half the time, the common about a third, the rare about one time in seven. Updated ones can have other weather too.";
   const SERVER_NOTES = {
+    wx: {
+      retail: "On retail, an elemental weather the forecast names comes up on about 9 in 10 of those days, whether it is the usual, the common or the rare one. About 4 in 10 elemental weathers start on a day that doesn't name them, so a weather can still come when the forecast leaves it out.",
+      horizon: OLDER_LSB, lsb: OLDER_LSB,
+    },
     nm: {
       retail: "These conditions, timers, levels and drops are LandSandBoat's. Retail differs for some of these NMs.",
       horizon: "These conditions, timers, levels and drops are LandSandBoat's. HorizonXI has changed some NMs, so they can differ there.",
@@ -654,14 +757,14 @@
     },
     timer: {
       retail: 'These are retail\'s waits where they could be checked; for anything else, pick Custom and enter the hours.',
-      horizon: "Dynamis follows HorizonXI's two entries a week, reset at the conquest tally; the other waits are LandSandBoat's. Fields and Grounds of Valor, the Hunt Registry and ACP, AMK and ASA keys aren't on HorizonXI, so they aren't offered. For anything else, pick Custom and enter the hours.",
+      horizon: "Dynamis follows HorizonXI's two entries a week for each character, and three for an account, reset at the conquest tally; the other waits are LandSandBoat's. Fields and Grounds of Valor, the Hunt Registry and ACP, AMK and ASA keys aren't on HorizonXI, so they aren't offered. For anything else, pick Custom and enter the hours.",
       lsb: "These are LandSandBoat's default waits; if your server uses others, pick Custom and enter the hours.",
     },
   };
   function paintServer() {
     const s = server();
     document.querySelectorAll('#server-tabs button').forEach((b) => { const on = b.dataset.server === s.id; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
-    for (const [id, notes] of [['nm-server-note', SERVER_NOTES.nm], ['fish-server-note', SERVER_NOTES.fish]]) { $(id).hidden = !notes[s.id]; setText($(id), notes[s.id] || ''); }
+    for (const [id, notes] of [['wx-server-note', SERVER_NOTES.wx], ['nm-server-note', SERVER_NOTES.nm], ['fish-server-note', SERVER_NOTES.fish]]) { $(id).hidden = !notes[s.id]; setText($(id), notes[s.id] || ''); }
     setText($('timer-server-note'), SERVER_NOTES.timer[s.id]);
     $('magic-hachirin').hidden = !s.hachirin;
   }
@@ -690,7 +793,7 @@
       el('td', { class: 'hide-sm', text: `${pad(g.open)}:00-${pad(g.close)}:00` }), holidaysOn() ? el('td', { class: 'hide-sm' }, dayName(g.holiday)) : null,
       el('td', {}, chip), el('td', {}, inText, sub),
       el('td', { class: 'c-bell' }, bell(`guild:${guildKey(g)}`, `Alarm before the ${shopName(g)} in ${g.place} opens`)));
-    return { tr, update(now) {
+    return { tr, id: guildKey(g), update(now) {
       const s = V.guildStatus(g, now, holidaysOn());
       paintGuildChip(chip, s);
       tr.classList.toggle('live', s.open);
@@ -719,12 +822,12 @@
       for (const a of alarms) if (a.kind === 'guild') runtime.delete(alarmId(a)); // re-arm for the new openings
       persist(); buildGuildFilter();
     }, 'Close each guild and shop all day on its weekly holiday, for servers that keep guild holidays')] : [];
-    $('guild-filter').replaceChildren(
+    refill($('guild-filter'), [
       chip('Open now', settings.guildOpenOnly, () => { settings.guildOpenOnly = !settings.guildOpenOnly; persist(); buildGuildFilter(); }),
       ...holidays,
       chip('All', settings.guildCraft === 'all', () => { settings.guildCraft = 'all'; persist(); buildGuildFilter(); }),
       ...CRAFTS.map((c) => chip(c, settings.guildCraft === c, () => { settings.guildCraft = c; persist(); buildGuildFilter(); })),
-    );
+    ]);
   }
 
   // ---- Weather ----
@@ -779,7 +882,7 @@
         const w = V.weatherOf(zone, d.dayNumber), tr = el('tr'), when = spanCell(tr, d.start, d.end);
         tr.append(el('td', {}, dayName(d.weekday)), el('td', { class: 'hide-sm', text: earthWhen(d.start, now) }), when.td,
           el('td', {}, weatherChip(w.normal)), el('td', {}, weatherChip(w.common)), el('td', {}, weatherChip(w.rare)));
-        return { tr, update: when.update };
+        return { tr, id: d.start, update: when.update };
       }) };
     });
   }
@@ -803,13 +906,14 @@
   }
   const weatherChips = (w) => [weatherChip(w.normal), ' ', weatherChip(w.common), ' ', weatherChip(w.rare)];
   function renderStarredZones(now) {
-    const ids = settings.starredZones.filter((id) => ZONE_NAME.has(id));
-    $('zones-card').hidden = !ids.length;
+    const ids = settings.starredZones.filter((id) => ZONE_NAME.has(id)), box = $('zones-card');
+    if (!ids.length && box.contains(document.activeElement)) focusOn(box.closest('.hero')); // the last one was just taken out
+    box.hidden = !ids.length;
     if (!ids.length) return;
     const today = V.clock(now).dayNumber;
     liveRows($('zones-body'), `${ids.join(',')}|${today}|${gen}`, now, () => ({
       expires: V.dayStartOf(today + 1),
-      rows: ids.map((id) => ({ tr: el('tr', {},
+      rows: ids.map((id) => ({ id, tr: el('tr', {},
         el('td', { class: 'c-star' }, el('button', { class: 'icon-btn on', type: 'button', 'aria-pressed': 'true', 'aria-label': `Unstar ${ZONE_NAME.get(id)}`, title: 'Unstar', onclick: () => toggleZoneStar(id) }, '★')),
         el('td', { class: 'wrap' }, el('button', { class: 'link-btn zone-link', type: 'button', onclick: () => openForecast(id) }, ZONE_NAME.get(id))),
         el('td', { class: 'wx-line' }, ...weatherChips(V.weatherOf(id, today))),
@@ -844,7 +948,7 @@
     if (chip && !chip.classList.contains('pickable')) findFor([Number(chip.dataset.wx)]);
   });
   function buildFinderChips() {
-    $('wf-chips').replaceChildren(...FIND_WEATHERS.map((id) => {
+    refill($('wf-chips'), FIND_WEATHERS.map((id) => {
       const on = settings.wxFind.includes(id), chip = weatherChip(id);
       chip.classList.add('pickable');
       chip.classList.toggle('active', on);
@@ -864,7 +968,7 @@
     const span = f.always ? null : spanCell(tr, f.start, f.end);
     tr.append(zoneLinks(f.group), el('td', {}, chance, ' ', weatherChip(f.weather)), el('td', { text: when }),
       el('td', { class: 'hide-sm', text: f.always ? '-' : earthWhen(f.start, now) }), span ? span.td : el('td', {}, el('span', { class: 'state now', text: 'now' })));
-    return { tr, update: span ? span.update : null };
+    return { tr, id: `${f.weather}@${f.start}@${f.group.zones[0].id}`, update: span ? span.update : null };
   }
   function oddsRow(r) {
     const pct = (n) => (n * 100 < 2160 ? '<1' : String(Math.round((n / 2160) * 100)));
@@ -904,7 +1008,7 @@
   const fx = (n) => el('span', { class: `fx${n > 0 ? ' up' : n < 0 ? ' down' : ''}`, text: n ? `${n > 0 ? '+' : ''}${n}%` : '' });
   const doubleWeatherOf = (element) => V.WEATHERS.findIndex((_, id) => V.WEATHER_ELEMENT[id] === element && V.isDoubleWeather(id));
   function buildMagicElements() {
-    $('magic-elements').replaceChildren(...ELEMENT_KEYS.map((k) => {
+    refill($('magic-elements'), ELEMENT_KEYS.map((k) => {
       const on = settings.magicElement === k;
       return el('button', { class: `chip el${on ? ' active' : ''}`, type: 'button', style: `--c: var(--${k})`, 'aria-pressed': on ? 'true' : 'false',
         onclick: () => { settings.magicElement = k; persist(); buildMagicElements(); } }, V.ELEMENTS[k]);
@@ -914,7 +1018,7 @@
     const tr = el('tr'), when = spanCell(tr, d.start, d.end), m = V.magicDay(element, zoneId, d.dayNumber);
     tr.append(el('td', {}, dayName(d.weekday)), el('td', { class: 'hide-sm', text: earthWhen(d.start, Date.now()) }), when.td, el('td', {}, fx(m.day)),
       ...m.slots.map((s) => el('td', { class: 'wx-line' }, weatherChip(s.id), ' ', fx(s.effect))), el('td', { class: 'best' }, fx(m.best)));
-    return { tr, update: when.update };
+    return { tr, id: d.start, update: when.update };
   }
   function renderMagic(now) {
     const element = settings.magicElement, zone = settings.magicZone, today = V.clock(now).dayNumber;
@@ -935,7 +1039,7 @@
         // has (2,160 is a multiple of 8), so the best day in it is the best this zone can do.
         let top = -Infinity, at = null;
         for (let n = today; n < today + 2160; n++) { const b = V.magicDay(element, zone, n).best; if (b > top) { top = b; at = n; } }
-        body._best = { start: V.dayStartOf(at), end: V.dayStartOf(at + 1), label: top, text: `the best here; never +35% in ${ZONE_NAME.get(zone)}` };
+        body._best = { start: V.dayStartOf(at), end: V.dayStartOf(at + 1), label: top, text: `the best the forecast has here; no day has +35% in ${ZONE_NAME.get(zone)}` };
       }
       return { expires: V.dayStartOf(today + 1), rows: V.nextDays(now, 16).map((d) => magicRow(element, zone, d)) };
     });
@@ -999,7 +1103,7 @@
     if (tab === 'days') controls.push(selectOf('cal-weekday', 'Day', [[-1, 'Every day'], ...V.DAYS.map((d, i) => [i, d.name])], settings.calWeekday, set('calWeekday')));
     if (tab === 'moon') controls.push(selectOf('cal-phase', 'Phase', [['fullnew', 'Full and new'], ...V.MOON_PHASES.map((p, i) => [i, p])], settings.calPhase, set('calPhase')));
     if (tab === 'rse') controls.push(selectOf('cal-race', 'Race', [[-1, 'Every race'], ...V.RSE_RACES.map((r, i) => [i, r])], settings.calRace, set('calRace')));
-    $('cal-controls').replaceChildren(...controls);
+    refill($('cal-controls'), controls);
     // A trailing "-" marks a column hidden on narrow screens.
     const heads = { days: ["Vana'diel day", 'C.E.-', 'Starts', 'In', 'Moon'], moon: ['Phase', 'Moon', 'Starts', 'Ends-', 'In'], rse: ['Race', 'Dungeon', 'Starts', 'Ends-', 'In'] }[tab];
     $('cal-head').replaceChildren(el('tr', {}, heads.map((h) => el('th', { text: h.replace(/-$/, ''), class: h.endsWith('-') ? 'hide-sm' : null }))));
@@ -1031,7 +1135,7 @@
       tr.title = 'Show this week\'s details';
       tr.addEventListener('click', pick);
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-      return { tr, update(n) { when.update(n); tr.classList.toggle('picked', item === focusedWeek()); } };
+      return { tr, id: item.start, update(n) { when.update(n); tr.classList.toggle('picked', item === focusedWeek()); } };
     }
     return { tr, update: when.update };
   }
@@ -1105,13 +1209,13 @@
     if (out._key !== key) {
       out._key = key;
       out._rel = el('span', { class: 'count' });
-      out.replaceChildren(
+      refill(out, [
         el('div', { class: 'cv-line' }, dayName(c.weekday), ` · C.E. ${ceDate(t)} ${pad(c.hour)}:${pad(c.minute)} · ${m.percent}% ${V.MOON_PHASES[m.phase]}`),
         el('div', { class: 'cv-line' }, `${earth(t, 'full')} local · ${earth(t, 'jst')} JST · `, out._rel),
         zones.length
           ? el('div', { class: 'cv-zones' }, zones.map((id) => el('div', { class: 'cv-line' }, el('span', { class: 'muted', text: `${ZONE_NAME.get(id)} ` }), ...weatherChips(V.weatherOf(id, c.dayNumber)))))
           : el('p', { class: 'hint', text: 'Pick a zone in the Weather panel and press ☆ Star zone to see its weather for this day here too.' }),
-      );
+      ]);
     }
     setText(out._rel, convertAt == null ? 'now' : t >= now ? `in ${countdown(t - now)}` : `${countdown(now - t)} ago`);
   }
@@ -1214,11 +1318,11 @@
   function buildPlanner() {
     const q = settings.planner;
     const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v].sort((a, b) => a - b));
-    $('pl-days').replaceChildren(...V.DAYS.map((d, i) => el('button', {
+    refill($('pl-days'), V.DAYS.map((d, i) => el('button', {
       class: `chip el${q.weekdays.includes(i) ? ' active' : ''}`, type: 'button', style: `--c: var(--${d.element})`, 'aria-pressed': q.weekdays.includes(i) ? 'true' : 'false',
       onclick: () => { q.weekdays = toggle(q.weekdays, i); persist(); buildPlanner(); },
     }, d.name)));
-    $('pl-phases').replaceChildren(...V.MOON_PHASES.map((p, i) => el('button', {
+    refill($('pl-phases'), V.MOON_PHASES.map((p, i) => el('button', {
       class: `chip${q.phases.includes(i) ? ' active' : ''}`, type: 'button', 'aria-pressed': q.phases.includes(i) ? 'true' : 'false',
       onclick: () => { q.phases = toggle(q.phases, i); persist(); buildPlanner(); },
     }, p)));
@@ -1233,7 +1337,7 @@
     $('pl-zone').value = ZONE_NAME.get(q.zone) || '';
     $('pl-zone').classList.remove('invalid');
     $('pl-chance').value = q.weatherChance;
-    $('pl-wx').replaceChildren(
+    refill($('pl-wx'), [
       ...ELEMENT_KEYS.map((k) => el('button', {
         class: `chip el${q.weatherElements.includes(k) ? ' active' : ''}`, type: 'button', style: `--c: var(--${k})`, 'aria-pressed': q.weatherElements.includes(k) ? 'true' : 'false',
         onclick: () => { q.weatherElements = q.weatherElements.includes(k) ? q.weatherElements.filter((x) => x !== k) : [...q.weatherElements, k]; persist(); buildPlanner(); },
@@ -1241,7 +1345,7 @@
       el('button', {
         class: `chip${q.weatherDouble ? ' active' : ''}`, type: 'button', 'aria-pressed': q.weatherDouble ? 'true' : 'false', title: 'Only double weather (Heat Wave, Sand Storm and so on)',
         onclick: () => { q.weatherDouble = !q.weatherDouble; persist(); buildPlanner(); },
-      }, 'Double only'));
+      }, 'Double only')]);
   }
   // Built-in presets, then the searches you saved, each named by what it asks for. The one on screen
   // is highlighted.
@@ -1252,7 +1356,7 @@
       const on = planKey(q) === current;
       return el('button', { class: `chip${on ? ' active' : ''}`, type: 'button', 'aria-pressed': on ? 'true' : 'false', onclick: use(q), ...extra }, name);
     };
-    $('planner-presets').replaceChildren(
+    refill($('planner-presets'), [
       ...PRESETS.map(([name, preset]) => chip(name, preset)),
       ...settings.savedPlans.map((q) => {
         const name = describeQuery(q), label = name.length > 44 ? `${name.slice(0, 43)}…` : name;
@@ -1260,7 +1364,7 @@
           el('button', { class: 'chip-x', type: 'button', 'aria-label': `Forget the saved search ${name}`, title: 'Forget this search',
             onclick: () => { settings.savedPlans = settings.savedPlans.filter((s) => planKey(s) !== planKey(q)); persist(); } }, '×'));
       }),
-    );
+    ]);
   }
   function savePlan() {
     const q = settings.planner;
@@ -1277,6 +1381,7 @@
     const percent = (key) => (e) => {
       const v = e.target.value.trim();
       q()[key] = v === '' || isNaN(+v) ? null : Math.max(0, Math.min(100, Math.round(+v)));
+      e.target.value = q()[key] ?? ''; // what the search uses
       persist();
     };
     $('pl-min').addEventListener('change', percent('minPercent'));
@@ -1299,7 +1404,7 @@
       el('td', { class: 'hide-sm' }, countdown(w.end - w.start), el('span', { class: 'sub', text: ` (${vanaHours}h Vana'diel)` })), when.td,
       el('td', { class: 'wrap' }, dayName(c.weekday), ` ${pad(c.hour)}:00 · ${m.percent}% ${V.MOON_PHASES[m.phase]}`,
         weather ? el('span', { class: 'wx-line' }, ' · ', weatherChip(weather.normal), ' ', weatherChip(weather.common), ' ', weatherChip(weather.rare)) : null));
-    return { tr, update: when.update };
+    return { tr, id: w.start, update: when.update };
   }
   function renderPlanner(now) {
     const q = settings.planner, bellSpec = `planner:${planKey(q)}`, presets = $('planner-presets');
@@ -1310,7 +1415,7 @@
       if (q.weatherElements.length && q.zone == null) return { rows: [emptyRow(5, 'Pick a zone for the weather condition.')] };
       if (isEmptyQuery(q)) return { rows: [emptyRow(5, 'Pick a day, a moon phase, an hour range, a moon percent or a zone\'s weather, or start from a preset.')] };
       const wins = V.findWindows(now, q, 8);
-      return { rows: wins.length ? wins.map((w) => plannerRow(w, now, q)) : [emptyRow(5, 'These conditions never line up.')], expires: wins.length ? wins[0].end : Infinity };
+      return { rows: wins.length ? wins.map((w) => plannerRow(w, now, q)) : [emptyRow(5, hasWeather(q) ? 'No day in the forecast has these conditions together.' : 'These conditions never line up.')], expires: wins.length ? wins[0].end : Infinity };
     });
   }
 
@@ -1364,7 +1469,7 @@
       el('td', { class: 'wrap' }, detail), when.td,
       el('td', { class: 'hide-sm wrap sub', text: notes }),
       el('td', {}, el('button', { class: 'button small', type: 'button', title: 'Open this search in the planner, where it can have an alarm', onclick: () => planFishing(s.zoneId, rain) }, 'Plan')));
-    return { tr, update: when.update, rain, start: w.start, end: w.end };
+    return { tr, id: `${s.zoneId}|${s.area}`, update: when.update, rain, start: w.start, end: w.end };
   }
   function renderFishing(now) {
     const f = FISH.find((x) => x.id === settings.fishId) || null, info = $('fish-info');
@@ -1421,18 +1526,37 @@
     runtime.delete(`nm:${key}`); // its alarm re-arms from the new time
     persist();
   }
+  // A box for a date and time that is saved. The browser reports a change every time the digits so far
+  // make a whole date, which while typing 12 is already so at the 1. So the date counts when the player is
+  // done with it: on Enter, on leaving the box, or when the page closes. A picker's date counts the same way.
+  function dateBox(t, label, set) {
+    let last = localInput(t); // what the saved time looks like; leaving it alone saves nothing
+    const input = el('input', { class: 'select kill-time', type: 'datetime-local', step: '60', value: last, 'aria-label': label, 'data-spot': 'when' });
+    const finish = () => {
+      if (typing && typing.input === input) typing = null;
+      const text = input.value, at = new Date(text).getTime(), good = text === last || S.validTime(at); // no offset: local time
+      input.classList.toggle('invalid', !good);
+      if (good && text !== last) { last = text; set(at); }
+    };
+    const begin = () => { typing = { input, finish }; };
+    input.addEventListener('pointerdown', begin);
+    input.addEventListener('input', begin);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(); else if (e.key !== 'Tab' && e.key !== 'Shift') begin(); });
+    input.addEventListener('blur', finish);
+    return input;
+  }
   // Kill time controls: Killed marks it now; once set, the time can be edited or cleared.
+  // All three share a spot, so the keyboard goes from one to the one that replaces it.
   function killCell(nm, kill, wait) {
     const td = el('td', { class: 'nm-kill' }), status = el('div', { class: 'sub' });
     if (!wait) return { td: el('td', { class: 'muted', text: '-' }) };
     if (kill == null) {
-      td.append(el('button', { class: 'button small', type: 'button', title: 'Mark it killed now; its next chance then waits for its timer', onclick: () => setKill(nm, Date.now()) }, 'Killed'));
+      td.append(el('button', { class: 'button small', type: 'button', 'data-spot': 'when', title: 'Mark it killed now; its next chance then waits for its timer', onclick: () => setKill(nm, Date.now()) }, 'Killed'));
       return { td };
     }
     td.append(
-      el('input', { class: 'select kill-time', type: 'datetime-local', step: '60', value: localInput(kill), 'aria-label': `When ${nm.name} was killed`,
-        onchange: (e) => { const t = new Date(e.target.value).getTime(), good = S.validTime(t); e.target.classList.toggle('invalid', !good); if (good) setKill(nm, t); } }),
-      ' ', el('button', { class: 'button small danger', type: 'button', 'aria-label': `Clear ${nm.name}'s kill time`, title: 'Clear the kill time', onclick: () => setKill(nm, null) }, '×'), status);
+      dateBox(kill, `When ${nm.name} was killed`, (t) => setKill(nm, t)),
+      ' ', el('button', { class: 'button small danger', type: 'button', 'data-spot': 'when', 'aria-label': `Clear ${nm.name}'s kill time`, title: 'Clear the kill time', onclick: () => setKill(nm, null) }, '×'), status);
     const first = kill + wait.min * 1000, last = kill + wait.max * 1000;
     return { td, update(now) {
       setText(status, now >= last ? 'timer done' : now >= first ? `timer may be done; at the latest in ${countdown(last - now)}`
@@ -1460,7 +1584,7 @@
       el('td', { class: 'wrap sub hide-sm', text: popsText(nm) }),
       el('td', { class: 'wrap' }, next), when ? when.td : el('td', { text: '-' }), k.td,
       el('td', { class: 'c-bell' }, bell(`nm:${nmKey(nm)}`, `Alarm when ${nm.name} can next appear`)));
-    return { tr, update(n) { when?.update(n); k.update?.(n); }, start: w ? w.start : Infinity, end: w ? w.end : Infinity };
+    return { tr, id: nmKey(nm), update(n) { when?.update(n); k.update?.(n); }, start: w ? w.start : Infinity, end: w ? w.end : Infinity };
   }
   function renderNms(now) {
     $('nm-clear').hidden = !Object.keys(settings.nmKills).length;
@@ -1475,6 +1599,7 @@
       for (const key of Object.keys(settings.nmKills)) runtime.delete(`nm:${key}`);
       settings.nmKills = {};
       persist();
+      focusOn($('nm-panel')); // the button goes away
     });
     wireCard();
   }
@@ -1625,17 +1750,24 @@
     persist();
     refreshBells();
   }
+  // Looked up by id: another tab's save can have replaced the list since the row was built.
+  function setTimerStart(id, t) {
+    const x = timerOf(id);
+    if (!x) return; // removed in another tab meanwhile
+    x.start = t;
+    runtime.delete(`timer:${id}`); // its alarm re-arms from the new time
+    persist();
+  }
   function timerRow(x, now) {
     const k = kindOf(x.kind), ready = timerReadyAt(x), tr = el('tr'), inText = el('span', { class: 'count' }), chip = el('span', { class: 'state open', text: 'Ready' });
     tr.append(
       el('td', { class: 'wrap' }, el('strong', { text: k.name }), x.label ? el('div', { class: 'sub', text: x.label }) : null, el('div', { class: 'sub', text: ruleDetail(k.id === 'custom' ? { ...k, hours: x.hours } : k) })),
-      el('td', {}, el('input', { class: 'select kill-time', type: 'datetime-local', step: '60', value: localInput(x.start), 'aria-label': `When ${timerName(x)} started`,
-        onchange: (e) => { const t = new Date(e.target.value).getTime(), good = S.validTime(t); e.target.classList.toggle('invalid', !good); if (good) { x.start = t; runtime.delete(`timer:${x.id}`); persist(); } } })),
+      el('td', {}, dateBox(x.start, `When ${timerName(x)} started`, (t) => setTimerStart(x.id, t))),
       el('td', {}, earthWhen(ready, now), el('div', { class: 'sub', text: `${vanaHM(ready)} Vana'diel` })),
       el('td', {}, chip, inText),
       el('td', { class: 'c-bell' }, bell(`timer:${x.id}`, `Alarm when ${timerName(x)} is ready`)),
       el('td', {}, el('button', { class: 'button small danger', type: 'button', 'aria-label': `Remove ${timerName(x)}`, title: 'Remove this timer', onclick: () => removeTimers([x.id]) }, '×')));
-    return { tr, ready, update(n) {
+    return { tr, id: x.id, ready, update(n) {
       const done = n >= ready;
       chip.hidden = !done;
       tr.classList.toggle('live', done);
@@ -1670,7 +1802,7 @@
       $('timer-label').value = '';
       persist();
     });
-    $('timer-clear').addEventListener('click', () => removeTimers(settings.timers.map((x) => x.id)));
+    $('timer-clear').addEventListener('click', () => { removeTimers(settings.timers.map((x) => x.id)); focusOn($('timer-add')); }); // the button goes away
   }
 
   // ---- Alarm list ----
@@ -1688,7 +1820,7 @@
     const tr = el('tr', {},
       el('td', { class: 'wrap' }, src.label(a.ref)),
       el('td', {}, lead), el('td', {}, next, nextVana), el('td', {}, inText), el('td', { class: 'actions' }, onOff, discord ? ' ' : null, discord, ' ', remove));
-    return { tr, update(now) {
+    return { tr, id, update(now) {
       const r = a.on ? runtime.get(id) : null;
       setText(next, r ? earthWhen(r.event, now) : a.on ? '-' : 'off');
       setText(nextVana, r ? `${vanaHM(r.event)} Vana'diel` : '');
@@ -1735,7 +1867,7 @@
         short(r.from), el('span', { class: 'arrow', text: '→' }), short(r.to), el('span', { class: 'sub', text: ` ${GROUP[r.group]}` })),
       departs, local, el('td', {}, chip, ' ', inText),
       el('td', { class: 'c-bell' }, bell(`route:${r.id}`, `Alarm before ${r.from} to ${r.to} departs`)));
-    return { tr, update(now) {
+    return { tr, id: r.id, update(now) {
       const s = V.routeStatus(r, now), boarding = s.state === 'boarding';
       chip.hidden = !boarding;
       tr.classList.toggle('live', boarding);
@@ -1748,7 +1880,7 @@
     const chip = el('span', { class: 'state' }), inText = el('span', { class: 'count' });
     const tr = el('tr', {}, el('td', { text: g.craft }), el('td', { class: 'place', text: g.place }), el('td', { class: 'hide-sm' }, chip), el('td', {}, inText),
       el('td', { class: 'c-bell' }, bell(`guild:${guildKey(g)}`, `Alarm before the ${shopName(g)} in ${g.place} opens`)));
-    return { tr, update(now) {
+    return { tr, id: guildKey(g), update(now) {
       const s = V.guildStatus(g, now, holidaysOn());
       paintGuildChip(chip, s);
       tr.classList.toggle('live', s.open);
@@ -1772,7 +1904,7 @@
         tr.append(el('td', {}, dayName(d.weekday)), el('td', { class: 'hide-sm', text: earthWhen(d.start, now) }), when.td,
           el('td', { text: `${d.moon.percent}% ${V.MOON_PHASES[d.moon.phase]}` }),
           ...zones.map((id) => { const w = V.weatherOf(id, d.dayNumber); return el('td', { title: `Usual ${V.WEATHERS[w.normal]}, common ${V.WEATHERS[w.common]}, rare ${V.WEATHERS[w.rare]}` }, weatherChip(w.normal)); }));
-        return { tr, update: when.update };
+        return { tr, id: d.start, update: when.update };
       }) };
     });
     $('s-days-hint').hidden = zones.length > 0;
@@ -1850,7 +1982,7 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
 
   // ---- Latest news ----
   // The bar starts closed and asks for nothing until it is opened. news.json sits next to the page and the
-  // News workflow refreshes it every hour; while the bar is open it is read again every 15 minutes, and a
+  // News workflow refreshes it a few times a day; while the bar is open it is read again every 15 minutes, and a
   // read that fails keeps the headlines already shown. Nothing here can stop the clock or the alarms.
   const News = window.VanaNews;
   const NEWS_REFRESH = 15 * 60000, NEWS_TIMEOUT = 8000;
@@ -1860,14 +1992,14 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     const note = {
       idle: ['Opening this loads the newest headlines.'],
       loading: ['Loading the newest headlines.'],
-      ok: ['The newest headlines from the official site, which this site checks every hour. ', siteLink('Open the official site'), '.'],
+      ok: ['The newest headlines from the official site, which this site checks several times a day. ', siteLink('Open the official site'), '.'],
       stale: ['The headlines could not be updated just now; these are the last ones loaded. ', siteLink('Open the official site'), '.'],
       failed: ['The news could not load right now. The clock and alarms are not affected. ', siteLink('Read the news on the official site'), '.'],
       unavailable: ['Headlines load when this page is opened from a website, such as ', el('a', { href: 'https://radmagelabs.com/ffxi/', text: 'radmagelabs.com/ffxi/' }),
         '. Here, ', siteLink('read the news on the official site'), '.'],
     }[news.loading && !news.feeds ? 'loading' : news.status];
-    $('news-note').replaceChildren(...note);
-    $('news-cols').replaceChildren(...(news.feeds ? News.FEEDS.map((f) => el('section', { class: 'news-col', 'data-feed': f.key },
+    refill($('news-note'), note);
+    refill($('news-cols'), (news.feeds ? News.FEEDS.map((f) => el('section', { class: 'news-col', 'data-feed': f.key },
       el('h3', { text: f.title }),
       news.feeds[f.key].length
         ? el('ul', { class: 'news-list' }, news.feeds[f.key].map((i) => el('li', {},
@@ -1923,10 +2055,15 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     if (!meta) { meta = el('meta', { name: 'theme-color' }); document.head.append(meta); }
     meta.content = getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#0c1018';
   }
+  function saveTheme() {
+    let saved = true;
+    if (themeMode !== 'system') saved = write(THEME_KEY, themeMode);
+    else try { localStorage.removeItem(THEME_KEY); } catch (e) { saved = false; }
+    noteSave('theme', saved);
+  }
   function cycleTheme() {
-    const next = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
-    try { if (next === 'system') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, next); } catch (e) {}
-    applyTheme(next);
+    applyTheme(THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length]);
+    saveTheme();
   }
   // Another tab saved something. A null key means storage was cleared.
   window.addEventListener('storage', (e) => {
@@ -2042,6 +2179,7 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     const now = Date.now();
     if (miniMode) { safely('mini clock', () => renderMini(now)); return; }
     checkAlarms(now);
+    if (unsaved.size && performance.now() - triedAt >= RETRY) safely('saving', retrySaves);
     if (!document.hidden) {
       safely('clock, moon and resets', () => renderHero(now));
       safely('starred zones', () => renderStarredZones(now));
@@ -2095,15 +2233,21 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     window.addEventListener('keydown', takeOver);
     paintAlarmTab();
     // A save still waiting for the lock when the tab goes away is written straight away.
-    window.addEventListener('pagehide', (e) => { if (saving.has('settings')) commitSettings(); if (saving.has('alarms')) commitAlarms(); if (e.persisted) standDown(); });
+    // So is a date still being typed.
+    window.addEventListener('pagehide', (e) => {
+      if (typing) typing.finish();
+      if (pending('settings')) commitSettings();
+      if (pending('alarms')) commitAlarms();
+      if (e.persisted) standDown();
+    });
     // A tab back from being frozen, from the back-forward cache or from the background reads the shared
     // settings, alarms and theme again before anything is changed in it, in case storage events from
     // other tabs didn't reach it while it was away. It only reads; nothing is written.
     const catchUp = () => {
       safely('settings from another tab', pullSettings);
       safely('alarms from another tab', pullAlarms);
-      const theme = S.checkTheme(read(THEME_KEY));
-      if (theme !== themeMode) applyTheme(theme);
+      const text = read(THEME_KEY), theme = S.checkTheme(text);
+      if (text !== undefined && !unsaved.has('theme') && theme !== themeMode) applyTheme(theme);
     };
     window.addEventListener('pageshow', (e) => { if (e.persisted) { catchUp(); standUp(); } });
     document.addEventListener('freeze', standDown);

@@ -2,6 +2,26 @@
 
 Every version of ffxi-timer and what changed in it, newest first. Dates are the day I released each one.
 
+## v1.0.3 (2026-12-24)
+
+Fixed
+- Typing a date into an NM's kill time or a timer's start saved the wrong one. The box was rebuilt after the first digits, so typing 12 for December left January saved. A date now counts when you press Enter, leave the box or close the page, whether you typed it or picked it from the calendar, and the list isn't rebuilt while you type.
+- When the browser can't save, because its storage is full or blocked, alarms and other changes no longer disappear. They keep working while the tab is open, a notice says they aren't saved, the alarm list says so too, and the page tries again until a save works.
+- Using a button in a list with the keyboard no longer sends you back to the top of the page. You stay on the button; when its row goes away you are on the row that takes its place, or in the panel when nothing is left.
+- The planner's moon percent boxes show the number the search uses, so 250 becomes 100.
+
+Changed
+- The weather text says what the forecast is: the weathers the game's forecast NPCs name for a day. They are likely that day, not certain, and other weather can come up too. A note under the forecast says how far to trust it on Retail, HorizonXI and LSB, and the morning fog notes say which LandSandBoat servers they are about. The forecast itself is the same.
+- The planner says that no day in the forecast has a combination, rather than that it never happens, when the search has a weather in it.
+- The news bar, the About dialog and the README say the headlines are checked several times a day, which is how often GitHub really runs the check.
+- The HorizonXI note on Dynamis adds its limit of three entries a week for an account.
+- The README's License section names the LandSandBoat data in `vana.js` and `app.js`, and the v1.0 entry below has a note on the data in v0.2 to v0.8.
+
+Tests
+- The browser tests can't reach Discord or any other site. `tests/browser.mjs` starts Chrome for all of them, holds every request a page makes and refuses any that isn't for the test server, and starts Chrome so that no other site's name resolves. Before this, `tests/smoke.mjs` could post to the made-up webhook in its saved test data.
+- `tests/app.mjs` is new: dates typed on the keyboard, keyboard focus, storage that fails, alarms from making one to it firing, notifications, Discord posts answered by the test, and several tabs open at once.
+- The Tests workflow (`.github/workflows/test.yml`) runs `tests/app.mjs` too, and stops its browser job after 20 minutes.
+
 ## v1.0.2 (2026-10-26)
 
 Added
@@ -68,6 +88,7 @@ Changed
 - The README says which browsers the page needs and where v1.0 was tested, and which LandSandBoat commit the data comes from.
 - A `.gitattributes` keeps every text file's line endings LF.
 - The README's License section says which files are mine under MIT and which are derived from LandSandBoat under GPL-3.0, and that the site as a whole is offered under GPL-3.0. Each MIT file can still be used under MIT on its own.
+- Versions v0.2 through v0.8 included weather, fishing and NM data derived from LandSandBoat while distributing only the MIT license text. The applicable upstream GPL-3.0 licensing requirements remain in effect. From v1.0 onward, the affected data files carry explicit GPL-3.0 licensing and attribution.
 - The README screenshot shows v1.0.
 
 Fixed
