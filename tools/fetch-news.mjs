@@ -3,9 +3,9 @@
 //   node tools/fetch-news.mjs [--from <dir>]
 //
 // It reads the site's two feeds, Topics and Information (see FEEDS in news.js), and keeps each one's
-// newest titles, links and dates. The News workflow (.github/workflows/news.yml) runs it every hour and
+// newest titles, links and dates. The News workflow (.github/workflows/news.yml) runs it a few times a day and
 // commits news.json only when the headlines changed, so the file holds no time of its own. A feed that
-// can't be read or has no items keeps the headlines it had, so a bad hour never empties the bar; it is
+// can't be read or has no items keeps the headlines it had, so a bad run never empties the bar; it is
 // reported as a warning, not a failure. --from reads <dir>/<key>.xml instead of fetching, for testing.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';

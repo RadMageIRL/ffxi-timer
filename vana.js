@@ -583,6 +583,15 @@
     return out;
   }
 
+  // The same days with everything the other calendars know about them: the RSE week, whether the moon phase or the
+  // week begins that day, and the conquest tally if it falls in the day.
+  function combinedDays(t, count) {
+    return nextDays(t, count).map((d) => {
+      const rse = rseOfWeek(Math.floor((d.start - EPOCH) / WEEK)), tally = nextConquestTally(d.start - 1);
+      return { ...d, rse, newPhase: moonOfDay(d.dayNumber - 1).phase !== d.moon.phase, newWeek: rse.start === d.start, tally: tally < d.end ? tally : null };
+    });
+  }
+
   // Hour spans of one day for a from/to pair; to < from wraps past midnight, equal means all day.
   function hourSegments(from, to) {
     if (from == null || to == null || from === to) return [[0, 24]];
@@ -633,10 +642,12 @@
       cur = exact ? { start, end, weathers: [weather] } : { start, end };
     };
     // Walk back over matching days so a window already open at t (a full moon is 7 days long)
-    // keeps its real start. One moon cycle back is as far as any condition can run unbroken.
-    const today = clock(t).dayNumber;
+    // keeps its real start. One moon cycle back is as far as a condition can run unbroken, except that a day
+    // table can name a weather for longer. When it names it every day there is no start to find.
+    const today = clock(t).dayNumber, back = wxIds && !exact ? 2160 : 84;
     let first = today;
-    while (first > today - 84 && dayMatches(first - 1)) first--;
+    while (first > today - back && dayMatches(first - 1)) first--;
+    if (first <= today - 2160) first = today - 84;
     for (let n = first; n < today + horizonDays && out.length < count; n++) {
       if (!dayMatches(n)) continue;
       for (const [a, b] of segs) {
@@ -689,7 +700,7 @@
     fishingMoon, fishingMoonOfDay, FISH_MOON, FISH_MOON_CITY, FISH_MOON_BEST, FISH_WEATHER, BITE_WAIT, BITE_HOURS,
     bestFishingMoons, useFishingData, fishList, fishOf, fishSpots, MOON_CYCLE_PHASE, useNmData, nmList, nmQuery, isFogOnly,
     OPPOSED, MAGIC_CAP, MAGIC_ROLL, weatherEffect, dayEffect, magicDay, TIMER_KINDS, timerReady, SERVERS, timerRule,
-    nextDays, hourSegments, findWindows, icsCalendar,
+    nextDays, combinedDays, hourSegments, findWindows, icsCalendar,
   };
   if (typeof module === 'object' && module.exports) module.exports = Vana;
   else root.Vana = Vana;

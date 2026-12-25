@@ -108,9 +108,9 @@ export function requestCheck(requests) {
   return ['every script and the stylesheet load, and nothing else is requested', missing.length === 0 && extra.length === 0, JSON.stringify({ missing, extra })];
 }
 
-// A moment when none of the alarms in the v0.8 data comes due for several minutes. Those alarms have Discord on
-// and a made-up webhook, so on the real clock the page would try to post whenever a run met one of them.
-export const FIXTURE_CLOCK = Date.UTC(2026, 9, 24, 12, 0);
+// A moment when none of the alarms in the v0.8 data is inside its warning, or comes due for five minutes. (At 12:00
+// one is, and a page opened then rings.) Those alarms have Discord on and a made-up webhook, so on the real clock the page would try to post whenever a run met one of them.
+export const FIXTURE_CLOCK = Date.UTC(2026, 9, 24, 12, 1);
 
 // The whole run against one browser tab: { load, evaluate, clock, errors } and `sent`, the list its guard
 // keeps of requests meant for other sites. A driver without that guard is turned away, since the saved data

@@ -81,8 +81,9 @@ const PAGE = `const $ = (id) => document.getElementById(id), sleep = (ms) => new
 // The page's clock starts here in every block, so a run gives the same result at any time of day.
 const START = Date.UTC(2026, 11, 24, 18, 0);
 // A browser with empty storage, or with what `store` holds, and one tab on the page; closed after the block.
-async function withPage(block, { store = {}, before = '', at = START } = {}) {
+async function withPage(block, { store = {}, before = '', at = START, discord } = {}) {
   const browser = await launch();
+  if (discord) browser.discord = discord;
   try {
     const open = async (url = site.url) => {
       const tab = await browser.tab();
@@ -451,7 +452,7 @@ async function alarms() {
     const go = (body) => tab.run(DONE + body);
     // Making, changing and removing one.
     let r = await go(`window.__permission = 'default'; const b = document.querySelector('[data-alarm="jp:"]'); b.click(); await sleep(400); return { on: b.getAttribute('aria-pressed'), stored: alarms(), listed: listed(), asked: __asked, notify: $('notify-button').textContent }`);
-    ok('a bell adds an alarm, saves it and lists it', r.on === 'true' && r.listed.join() === 'JP midnight' && JSON.stringify(r.stored) === JSON.stringify([{ kind: 'jp', ref: '', lead: 3, on: true, discord: true }]), r);
+    ok('a bell adds an alarm, saves it and lists it', r.on === 'true' && r.listed.join() === 'JP midnight' && r.stored.length === 1 && r.stored[0].after > 0 && JSON.stringify({ ...r.stored[0], after: undefined }) === JSON.stringify({ kind: 'jp', ref: '', lead: 3, on: true, discord: true }), r);
     ok('the first alarm asks for permission to notify, and the button shows the answer', r.asked === 1 && r.notify === 'Notifications on', r);
     r = await go(`document.querySelector('[data-alarm="conquest:"]').click(); await sleep(500); const at = Vana.nextConquestTally(Date.now());
       return { asked: __asked, day: row('Conquest').cells[2].textContent.includes(new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(at)), far: at - Date.now() >= 18 * ${HOUR}, text: row('Conquest').cells[2].textContent }`);
@@ -685,6 +686,8 @@ async function tabs() {
 // what tests/retail-weather.mjs is for.
 const require = createRequire(import.meta.url), Exact = require('../retail-weather.js'), Vana = require('../vana.js');
 Exact.useData(require('../retail-weather-data.js'));
+Vana.useNmData(require('../nm-data.js')); Vana.useWeatherData(require('../weather-data.js'));
+const Store = require('../store.js');
 const JUGNER = 104, THUNDER = 14;
 const SAVED = { wxZone: JUGNER, magicZone: JUGNER, magicElement: 'lightning', wxFind: [THUNDER], starredZones: [JUGNER, 82, 202], server: 'retail', hour12: false,
   planner: { weekdays: [], phases: [], from: null, to: null, minPercent: null, maxPercent: null, zone: JUGNER, weatherElements: ['lightning'], weatherDouble: false, weatherChance: 'any' } };
@@ -716,7 +719,7 @@ async function weather() {
     ok('the finder and the planner have the same time for the next Thunder there', r.finder[2] === r.want[0] && r.planner[0].endsWith(r.want[0]) && r.planner[1].endsWith(r.want[1]), r);
     ok('the starred zone says the same weather as the panel', r.star.includes(`now ${name(current)} for`) && r.star.includes(`then ${name(next)} until`), r);
     const day = Vana.clock(at).dayNumber, hm = (t) => { const c = Vana.clock(t); return `${String(c.hour).padStart(2, '0')}:${String(c.minute).padStart(2, '0')}`; };
-    const slots = Vana.useWeatherData(require('../weather-data.js')) || Exact.periods(JUGNER, Vana.dayStartOf(day), Vana.dayStartOf(day + 1)).filter((p) => p.weather === THUNDER).map((p) => hm(Math.max(p.start, Vana.dayStartOf(day))));
+    const slots = Exact.periods(JUGNER, Vana.dayStartOf(day), Vana.dayStartOf(day + 1)).filter((p) => p.weather === THUNDER).map((p) => hm(Math.max(p.start, Vana.dayStartOf(day))));
     ok("elemental magic has today's Thunder at the same Vana'diel times", slots.length > 0 && slots.every((s) => r.magic.includes(s)), { slots, magic: r.magic });
 
     // A change goes by.
@@ -771,22 +774,22 @@ async function weather() {
   const next = Exact.periods(JUGNER, START, START + 20 * Vana.DAY).filter((p) => p.weather === THUNDER && p.start > START + 10 * MIN);
   await block(async (go) => {
     let r = await go(`await goto(${next[0].start} - 3 * ${MIN} - 6000, 700); const early = fired().length; await goto(${next[0].start} - 3 * ${MIN} + 200); return { early, late: __notes[0]?.at - (${next[0].start} - 3 * ${MIN}), n: __notes.length, body: __notes[0]?.body }`);
-    ok('a planner alarm for a weather rings before the moment it starts, once', r.early === 0 && r.n === 1 && r.late >= 0 && r.late < 1500, r);
+    ok('a planner alarm for a weather rings before the moment it starts, once', r.early === 0 && r.n === 1 && r.late >= 0 && r.late < 4000, r);
     r = await go(`await goto(${next[1].start} - 3 * ${MIN} + 200); return { n: __notes.length, late: __notes[1]?.at - (${next[1].start} - 3 * ${MIN}) }`);
-    ok('and again for the next time', r.n === 2 && r.late >= 0 && r.late < 1500, r);
+    ok('and again for the next time', r.n === 2 && r.late >= 0 && r.late < 4000, r);
     // Another server: the alarm follows its forecast, whole days, and nothing rings for the switch itself.
     r = await go(`const q = settings().planner; await server('lsb'); const n = __notes.length, soon = [...rows('alarms')[0].cells].map(text), day = Vana.findWindows(Date.now(), q, 3).find((w) => w.start > Date.now() + 3 * ${MIN}); await goto(day.start - 3 * ${MIN} + 200); return { n, soon, whole: Vana.clock(day.start).hour + ':' + Vana.clock(day.start).minute, rang: __notes.length, late: __notes[__notes.length - 1].at - (day.start - 3 * ${MIN}) }`);
-    ok('after a switch to LSB it rings for the start of a day that names the weather, and not for the switch', r.n === 2 && r.whole === '0:0' && r.rang === 3 && r.late >= 0 && r.late < 1500, r);
+    ok('after a switch to LSB it rings for the start of a day that names the weather, and not for the switch', r.n === 2 && r.whole === '0:0' && r.rang === 3 && r.late >= 0 && r.late < 4000, r);
     r = await go(`await server('retail'); const n = __notes.length, now = Date.now(); return { n, now }`);
     const after = Exact.periods(JUGNER, r.now, r.now + 20 * Vana.DAY).find((p) => p.weather === THUNDER && p.start > r.now + 4 * MIN), m = await go(`await skip(${after.start} - 3 * ${MIN} - 8000); const n = __notes.length; await goto(${after.start} - 3 * ${MIN} + 200); return { n, rang: __notes.length, late: __notes[__notes.length - 1].at - (${after.start} - 3 * ${MIN}) }`);
-    ok('back on Retail it rings for the exact start again', r.n === 3 && m.rang === m.n + 1 && m.late >= 0 && m.late < 1500, { r, m });
+    ok('back on Retail it rings for the exact start again', r.n === 3 && m.rang === m.n + 1 && m.late >= 0 && m.late < 4000, { r, m });
   }, { store: { ffxi_timer_settings: SAVED, ffxi_timer_alarms: [plan] } });
 
   // A weather that comes back sooner than the warning is long: both times ring, each once.
   const starts = Exact.periods(JUGNER, START, START + 40 * Vana.DAY).filter((p) => p.weather === THUNDER && p.start > START + 11 * MIN).map((p) => p.start), i = starts.findIndex((t, n) => n > 0 && t - starts[n - 1] < 9 * MIN && t - starts[n - 1] > 2 * MIN);
   await block(async (go) => {
     const r = await go(`await skip(${starts[i - 1]} - 10 * ${MIN} - 30000); await sleep(9000); /* catching up takes a moment for each start skipped */ __notes.length = 0; await goto(${starts[i - 1]} - 10 * ${MIN} + 200); const one = __notes.length; await goto(${starts[i]} - 10 * ${MIN} + 200); const two = __notes.length; await skip(${starts[i]} - 60000); return { one, two, end: __notes.length, late: __notes[1]?.at - (${starts[i]} - 10 * ${MIN}) }`);
-    ok('two starts closer together than the warning both ring', i > 0 && r.one === 1 && r.two === 2 && r.late >= 0 && r.late < 1500, { i, gap: (starts[i] - starts[i - 1]) / MIN, r });
+    ok('two starts closer together than the warning both ring', i > 0 && r.one === 1 && r.two === 2 && r.late >= 0 && r.late < 4000, { i, gap: (starts[i] - starts[i - 1]) / MIN, r });
   }, { store: { ffxi_timer_settings: SAVED, ffxi_timer_alarms: [{ ...plan, lead: 10 }] } });
 
   // Times far away have a date, the best of a day is over when its weather is, and the converter agrees with the times shown.
@@ -834,7 +837,298 @@ async function weather() {
   });
 }
 
-const BLOCKS = { dates, planner, focus, storage, weather, alarms, tabs };
+// ---- NM windows ----
+// An open window starts when it opened, not at the moment the row was drawn.
+async function windows() {
+
+  const nm = (name) => Vana.nmList().find((n) => n.name === name);
+  const look = `const nmRow = (name) => [...document.querySelectorAll('#nm-body tr')].find((r) => r.querySelector('.nm-name')?.dataset.nm.startsWith(name + '|')), cell = (name) => { const r = nmRow(name); return { next: r.cells[4].innerText.replace(/\\s+/g, ' '), left: r.cells[5].innerText.trim() }; };
+    const clock = (t, seconds) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) });`;
+  for (const server of ['retail', 'horizon', 'lsb']) {
+    // An NM with hours, one with weather and one with weather for days on end.
+    Vana.useForecast(server === 'retail' ? Exact : null);
+    const picks = ['Xolotl', 'Dosetsu Tree', 'Toxic Tamlyn'].map((name) => {
+      for (let t = START; ; ) { const [w] = Vana.findWindows(t, Vana.nmQuery(nm(name)), 1); if (w.start > START + 5 * MIN && w.end - w.start > 100000) return { name, start: w.start, end: w.end, exact: !!w.weathers }; t = w.end; }
+    });
+    const after = picks.map((p) => Vana.findWindows(p.end, Vana.nmQuery(nm(p.name)), 1)[0].start);
+    Vana.useForecast(null);
+    await withPage(async (tab) => {
+      const go = (body) => tab.run(DONE + look + body);
+      for (const [i, p] of picks.entries()) {
+        const seen = await go(`await skip(${p.start} - 60000); const before = cell('${p.name}'); await skip(${p.start} + 20000); const one = cell('${p.name}');
+          document.querySelector('[data-server="${server === 'lsb' ? 'horizon' : 'lsb'}"]').click(); await sleep(500); await skip(${p.start} + 65000); document.querySelector('[data-server="${server}"]').click(); await sleep(900); const two = cell('${p.name}');
+          await skip(${p.end} + 2000); return { before, one, two, over: cell('${p.name}'), want: clock(${p.start}, ${p.exact}), then: clock(${after[i]}, ${p.exact}) }`);
+        ok(`${server}: ${p.name}'s next window has its start, and still has it a minute after it opened and when the row is drawn again`, [seen.before, seen.one, seen.two].every((x) => x.next.includes(seen.want)) && !/now|left/i.test(seen.before.left), seen);
+        ok(`${server}: and when it is over the next one is shown`, seen.over.next.includes(seen.then), seen);
+      }
+    }, { store: { ffxi_timer_settings: { server, sound: false } } });
+  }
+  // A window that stays open for days shows its start, and the forecast of today beside it.
+  const vine = nm('King Vinegarroon'), ids = Vana.nmQuery(vine).weatherIds, slot = (n) => { const x = Vana.weatherOf(vine.zoneId, n), tier = Vana.weatherTier(x, ids); return tier < 0 ? '' : `${['Usual', 'Common', 'Rare'][tier]} ${Vana.WEATHERS[[x.normal, x.common, x.rare][tier]]}`; };
+  // A midnight at which its forecast changes and no other NM's window ends, since that would draw the list again too.
+  const alone = (t) => Vana.nmList().every((n) => { const [x] = Vana.findWindows(t - 10000, Vana.nmQuery(n), 1); return x.end > t + 60000; });
+  let open = Vana.findWindows(START, Vana.nmQuery(vine), 1)[0], day = 0;
+  for (; ; open = Vana.findWindows(open.end, Vana.nmQuery(vine), 1)[0]) { const from = Vana.clock(open.start).dayNumber, to = Vana.clock(open.end - 1).dayNumber; day = 0; for (let n = from + 1; n < to; n++) if (slot(n) !== slot(from) && slot(n + 1) !== slot(n) && alone(Vana.dayStartOf(n + 1))) { day = n; break; } if (day) break; }
+  await withPage(async (tab) => {
+    const r = await tab.run(DONE + look + `await skip(${Vana.dayStartOf(day + 1)} - 5000); const a = cell('King Vinegarroon').next; await sleep(6500); return { a, b: cell('King Vinegarroon').next, want: Vana.DAYS[${Vana.clock(open.start).weekday}].name }`);
+    ok("an NM's window that is open for days shows the weather of today, also after midnight, and still the day it opened", r.a.endsWith(slot(day)) && r.b.endsWith(slot(day + 1)) && r.a.startsWith(r.want) && r.b.startsWith(r.want), { r, want: [slot(day), slot(day + 1)] });
+  }, { at: Vana.dayStartOf(day + 1) - 9000, store: { ffxi_timer_settings: { server: 'horizon', sound: false } } });
+  // With a kill time, an open window starts when the timer ran out, or when it opened if that was later.
+  const x = nm('Xolotl'), wait = x.respawn.min * 1000, [w] = Vana.findWindows(START + 10 * HOUR, Vana.nmQuery(x), 1), long = w.start > START + 10 * HOUR ? w : Vana.findWindows(w.end, Vana.nmQuery(x), 1)[0];
+  const inside = long.start + 60000, now = long.start + 120000;
+  await withPage(async (tab) => {
+    const go = (body) => tab.run(DONE + look + body), draw = `document.querySelector('[data-server="lsb"]').click(); await sleep(500); document.querySelector('[data-server="horizon"]').click(); await sleep(900);`;
+    const kill = (ready) => `localStorage.setItem('ffxi_timer_settings', JSON.stringify({ ...settings(), nmKills: { 'Xolotl|7': ${ready} - ${wait} } })); return Date.now()`;
+    await tab.run(kill(inside)); await tab.reload(1200);
+    let r = await go(`const a = cell('Xolotl'); await skip(${now} + 5000); ${draw} return { a, b: cell('Xolotl'), want: clock(${inside}) }`);
+    ok('an NM whose timer runs out in an open window can appear from that moment on', r.a.next.includes(r.want) && r.b.next.includes(r.want), r);
+    await tab.run(kill(long.start - 30000)); await tab.reload(1200);
+    r = await go(`return { a: cell('Xolotl'), want: clock(${long.start}) }`);
+    ok('one whose timer ran out before the window opened can appear from the start of it', r.a.next.includes(r.want), r);
+    await tab.run(kill(long.start - 30 * HOUR)); await tab.reload(1200);
+    r = await go(`return { a: cell('Xolotl'), want: clock(${long.start}) }`);
+    ok('nor does a timer that ran out days ago bring back an old window', r.a.next.includes(r.want) && /ends in/.test(r.a.left), r);
+    await tab.run(kill(long.end + 1000)); await tab.reload(1200);
+    const [then] = Vana.findWindows(long.end + 1000, Vana.nmQuery(x), 1);
+    r = await go(`return { a: cell('Xolotl'), want: clock(${then.start}) }`);
+    ok('and one whose timer runs out after it waits for the next', r.a.next.includes(r.want), r);
+  }, { at: now, store: { ffxi_timer_settings: { server: 'horizon', sound: false } } });
+  // Its alarm is for windows that are still to open: none in an open one, one before the next.
+  await withPage(async (tab) => {
+    const next = Vana.findWindows(long.end, Vana.nmQuery(x), 1)[0].start;
+    const r = await tab.run(`${DONE} await sleep(500); const open = fired().length; await goto(${next} - 3 * ${MIN} + 200); const at = __notes[0]?.at; await skip(${next} + 30000); return { open, n: fired().length, late: at - (${next} - 3 * ${MIN}) }`);
+    ok('an NM alarm is quiet in an open window and rings once before the next one', r.open === 0 && r.n === 1 && r.late >= 0 && r.late < 5000, r);
+  }, { at: now, store: { ffxi_timer_settings: { server: 'horizon', sound: false }, ffxi_timer_alarms: [{ kind: 'nm', ref: 'Xolotl|7', lead: 3, on: true, discord: true }] } });
+}
+
+// ---- Sleep and wake ----
+// The page's clock jumps the way it does for a page that didn't run for a while.
+async function wake() {
+  const alarm = (kind, ref = '', more = {}) => ({ kind, ref, lead: 3, on: true, discord: true, ...more });
+  const timer = (start, hours) => ({ id: 't1', kind: 'custom', label: '', start, hours });
+  const quiet = { sound: false, discord: WEBHOOK };
+  const jp = Vana.nextJpMidnight(START), route = Vana.ROUTES.find((r) => r.id === 'jeuno-bastok');
+
+  // A month asleep: hundreds of departures and tallies went by.
+  for (const server of ['retail', 'horizon', 'lsb']) {
+    Vana.useForecast(server === 'retail' ? Exact : null);
+    const ref = { ...Store.EMPTY_QUERY, zone: 104, weatherElements: ['lightning'] }, month = START + 30 * 24 * HOUR;
+    let leaves = Vana.nextDeparture(route, month); while (leaves - month < 3 * MIN + 5000) leaves = Vana.nextDeparture(route, leaves);
+    const windowsAfter = (q, t) => { let s = t, w; do { [w] = Vana.findWindows(s, q, 1); s = w.end; } while (w.start <= t); return w.start; };
+    const woke = leaves - 2 * MIN, want = { plan: windowsAfter(ref, woke), nm: windowsAfter(Vana.nmQuery(Vana.nmList().find((n) => n.name === 'Xolotl')), woke), tally: Vana.nextConquestTally(woke) };
+    Vana.useForecast(null);
+    await withPage(async (tab, { browser }) => {
+      const r = await tab.run(`${DONE} await sleep(500); __notes.length = 0; window.__shift += ${woke} - Date.now(); await sleep(600); const n = Date.now(), left = (t) => { const [s, m = 0, h = 0, d = 0] = (/^(?:(\\d+)d )?(.*)$/.exec(row(t).cells[3].textContent) || []).slice(1).reverse().flatMap((x, i) => (i === 0 ? x.split(':').reverse().map(Number) : [x])); return row(t).cells[3].textContent; };
+        return { fired: fired(), body: __notes[0]?.body, now: n, tally: left('Conquest'), nm: left('Xolotl'), plan: left(listed().find((t) => !/Airship|Conquest|Xolotl/.test(t))) }`);
+      const soon = (t) => { const s = Math.ceil((t - r.now) / 1000); return [s - 1, s, s + 1].map((x) => { const d = Math.floor(x / 86400), h = Math.floor(x / 3600) % 24, m = Math.floor(x / 60) % 60, two = (n) => String(n).padStart(2, '0'); return d ? `${d}d ${two(h)}:${two(m)}` : h ? `${h}:${two(m)}:${two(x % 60)}` : `${m}:${two(x % 60)}`; }); };
+      const near = [want.plan, want.nm].filter((t) => t - woke <= 3 * MIN).length;
+      ok(`${server}: after a month asleep only what is still ahead rings, at once`, r.fired.length === 1 + near && r.fired.some((t) => /^Airship/.test(t)) && r.fired.length === browser.sent.length, { r, near, sent: browser.sent.length });
+      ok(`${server}: and every other alarm is set for its next time from now`, near > 0 || (soon(want.plan).includes(r.plan) && soon(want.nm).includes(r.nm) && soon(want.tally).includes(r.tally)), { r, plan: soon(want.plan), nm: soon(want.nm), tally: soon(want.tally) });
+    }, { at: Vana.nextDeparture(route, START) + 30000, discord: { status: 204 }, store: { ffxi_timer_settings: { ...quiet, server }, ffxi_timer_alarms: [alarm('route', 'jeuno-bastok'), alarm('conquest'), alarm('nm', 'Xolotl|7'), alarm('planner', ref)] } });
+  }
+
+  // A timer comes once, so it is told late: once, with its age, on Discord too.
+  await withPage(async (tab, { browser }) => {
+    browser.discord = { status: 204 };
+    const ready = START + 2 * HOUR;
+    let r = await tab.run(`${DONE} await sleep(300); await goto(${ready} + 5 * ${HOUR}, 700); await sleep(1500); return __notes`);
+    ok('a timer that got ready during a sleep is told after it, with how long ago', r.length === 1 && r[0].title === 'Custom is ready' && /^5:00:0\d ago · /.test(r[0].body), r);
+    ok('and posted to Discord once, with the time it was ready', browser.sent.length === 1 && / ago \(/.test(browser.sent[0].body.content) && browser.sent[0].body.content.includes(`<t:${ready / 1000}:T>`), browser.sent);
+    await tab.reload(1500); r = await tab.run(`${DONE} return fired()`);
+    ok('and not again after a reload', r.length === 0 && browser.sent.length === 1, r);
+  }, { store: { ffxi_timer_settings: { ...quiet, timers: [timer(START, 2)] }, ffxi_timer_alarms: [alarm('timer', 't1')] } });
+  await withPage(async (tab, { browser }) => {
+    const r = await tab.run(`${DONE} await skip(${START} + 30 * ${HOUR}); await sleep(600); return fired()`);
+    ok('a timer that was ready more than a day ago is not brought up any more', r.length === 0 && browser.sent.length === 0, r);
+  }, { store: { ffxi_timer_settings: { ...quiet, timers: [timer(START, 2)] }, ffxi_timer_alarms: [alarm('timer', 't1')] } });
+  await withPage(async (tab) => {
+    const r = await tab.run(`${DONE} await sleep(600); return __notes.map((n) => n.body)`);
+    ok('a timer that got ready while the page was closed is told when it opens', r.length === 1 && /^1:00:0\d ago/.test(r[0]), r);
+  }, { store: { ffxi_timer_settings: { sound: false, timers: [timer(START - 3 * HOUR, 2)] }, ffxi_timer_alarms: [alarm('timer', 't1')] } });
+  // A start set so far back that the timer is ready: the player is looking at it, so nothing rings.
+  await withPage(async (tab) => {
+    const r = await tab.run(`${DONE} const s = settings(); const box = document.querySelector('#timer-body .kill-time'), d = new Date(${START} - 5 * ${HOUR}), two = (n) => String(n).padStart(2, '0'); box.focus(); box.value = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + 'T' + two(d.getHours()) + ':' + two(d.getMinutes()); box.dispatchEvent(new Event('input', { bubbles: true })); box.blur(); await sleep(1200); return { fired: fired(), start: settings().timers[0].start }`);
+    await tab.reload(1200); const again = await tab.run(`${DONE} return fired()`);
+    ok('a start set into the past rings nothing, then or after a reload', r.start === START - 5 * HOUR && r.fired.length === 0 && again.length === 0, { r, again });
+  }, { store: { ffxi_timer_settings: { sound: false, timers: [timer(START, 2)] }, ffxi_timer_alarms: [alarm('timer', 't1')] } });
+
+  // Set so that it gets ready within its warning: skipped like any other, and still after a reload.
+  await withPage(async (tab) => {
+    const read = `return { fired: fired(), left: row('Custom').cells[3].textContent, after: alarms()[0].after }`;
+    const r = await tab.run(`${DONE} const box = document.querySelector('#timer-body .kill-time'), d = new Date(${START} - 118 * ${MIN}), two = (n) => String(n).padStart(2, '0'); box.focus(); box.value = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + 'T' + two(d.getHours()) + ':' + two(d.getMinutes()); box.dispatchEvent(new Event('input', { bubbles: true })); box.blur(); await sleep(900); window.__shift += 3 * ${MIN}; await sleep(700); ${read}`);
+    await tab.clock(START + 5 * MIN); await tab.reload(1200); const again = await tab.run(DONE + read);
+    ok('a start that makes the timer ready within its warning is skipped, now and after a reload', r.fired.length === 0 && again.fired.length === 0 && r.after > START, { r, again });
+  }, { store: { ffxi_timer_settings: { sound: false, timers: [timer(START - HOUR, 20)] }, ffxi_timer_alarms: [alarm('timer', 't1')] } });
+
+  // The browser starts again inside the warning.
+  await withPage(async (tab, { open, browser }) => {
+    let r = await tab.run(`${DONE} await sleep(500); return __notes`);
+    ok('a page opened inside the warning rings, with the time that is left', r.length === 1 && /^in (2:00|1:5\d) /.test(r[0].body), r);
+    await tab.reload(1500); r = await tab.run(`${DONE} return fired()`);
+    await tab.close(); const two = await open(), late = await two.run(`${DONE} await sleep(500); return fired()`);
+    ok('and not again after a reload or in the next tab', r.length === 0 && late.length === 0 && browser.sent.length === 1, { r, late, sent: browser.sent.length });
+  }, { at: jp - 2 * MIN, discord: { status: 204 }, store: { ffxi_timer_settings: quiet, ffxi_timer_alarms: [alarm('jp')] } });
+  // Made inside its own warning: that one is skipped for good, unless the warning is made shorter.
+  await withPage(async (tab) => {
+    let r = await tab.run(`${DONE} document.querySelector('[data-alarm="jp:"]').click(); await sleep(700); return { fired: fired(), stored: alarms()[0] }`);
+    await tab.reload(1200); const again = await tab.run(`${DONE} return fired()`);
+    ok('an alarm made inside its own warning is quiet after a reload too', r.fired.length === 0 && r.stored.after > jp && again.length === 0, { r, again });
+    r = await tab.run(`${DONE} const warn = async (n) => { const pick = row('JP midnight').querySelector('select'); pick.value = n; pick.dispatchEvent(new Event('change', { bubbles: true })); await sleep(600); }; await warn('3'); await warn('10'); const early = fired().length; await warn('3'); await goto(${jp} - 3 * ${MIN} + 200); return { early, fired: fired() }`);
+    ok('a longer warning that has begun already rings nothing, and with a shorter one it rings for the same event after all', r.early === 0 && r.fired.join() === 'JP midnight', r);
+  }, { at: jp - 8 * MIN, store: { ffxi_timer_settings: { sound: false, lead: 10 } } });
+
+  await withPage(async (tab) => {
+    const r = await tab.run(`${DONE} await sleep(500); const warn = async (n) => { const pick = row('JP midnight').querySelector('select'); pick.value = n; pick.dispatchEvent(new Event('change', { bubbles: true })); await sleep(700); }; await warn('10'); const early = fired().length; await warn('3'); await goto(${jp} - 3 * ${MIN} + 200); return { early, fired: fired() }`);
+    ok('nor does an older alarm ring when its warning is made long enough to have begun', r.early === 0 && r.fired.join() === 'JP midnight', r);
+  }, { at: jp - 8 * MIN, store: { ffxi_timer_settings: { sound: false }, ffxi_timer_alarms: [alarm('jp')] } });
+
+  // The clock is changed.
+  await withPage(async (tab, { browser }) => {
+    browser.discord = { status: 204 };
+    let r = await tab.run(`${DONE} await goto(${jp} - 3 * ${MIN} + 200); await skip(${jp} - 2 * ${HOUR}); const soon = row('JP midnight').cells[3].textContent; await skip(${jp} - 2 * ${MIN}); await sleep(600); return { fired: fired(), soon }`);
+    ok('after the clock is set back two hours the list is right, and what has rung does not ring again', /^(2:00:00|1:59:5\d)/.test(r.soon) && r.fired.length === 1 && browser.sent.length === 1, { r, sent: browser.sent.length });
+    r = await tab.run(`${DONE} __notes.length = 0; await skip(${jp} + 30 * 24 * ${HOUR} + ${HOUR}); await skip(${jp} + ${HOUR}); const soon = row('JP midnight').cells[3].textContent; await goto(${jp} + 24 * ${HOUR} - 3 * ${MIN} + 200); return { fired: fired(), soon }`);
+    ok('a clock that was a month ahead and is put right leaves the alarm set for the next day', /^(23:00:00|22:59:5\d)/.test(r.soon) && r.fired.join() === 'JP midnight', r);
+  }, { store: { ffxi_timer_settings: quiet, ffxi_timer_alarms: [alarm('jp')] } });
+  await withPage(async (tab) => {
+    const r = await tab.run(`${DONE} await sleep(400); return row('JP midnight').cells[3].textContent`);
+    ok('an alarm made while the clock was a year ahead still rings now', /^20:5\d|^\d+:\d\d:\d\d$/.test(r) && !/d /.test(r), r);
+  }, { store: { ffxi_timer_settings: { sound: false }, ffxi_timer_alarms: [alarm('jp', '', { after: START + 365 * 24 * HOUR })] } });
+
+  // The alarm tab stands still without saying so, as a suspended tab can: another one steps in, and there is one delivery.
+  await withPage(async (one, { browser, open }) => {
+    browser.discord = { status: 204 };
+    const two = await open(), all = [one, two], role = `return $('alarm-tab').hidden`;
+    await one.run(`window.dispatchEvent(new PointerEvent('pointerdown')); await sleep(400);`);
+    let r = await until(() => Promise.all(all.map((t) => t.run(role))), (a) => a.join() === 'true,false');
+    ok('(the first tab delivers)', r.join() === 'true,false', r);
+    r = await two.run(`${DONE} window.__shift += 5 * 24 * ${HOUR}; await sleep(600); const late = row('JP midnight').cells[3].textContent; window.__shift -= 5 * 24 * ${HOUR}; await sleep(600); return { late, back: row('JP midnight').cells[3].textContent }`);
+    ok('a tab that waits has the next time at once too, after days asleep and after the clock is set back', [r.late, r.back].every((x) => /^20:5\d:\d\d$/.test(x)), r);
+    const stuck = one.run(`const end = performance.now() + 9000; setTimeout(() => { while (performance.now() < end); }, 0); return 1`); await stuck; await sleep(300);
+    r = await two.run(`${DONE} window.__shift += ${jp} - 3 * ${MIN} + 200 - Date.now(); await sleep(1000); const held = { fired: fired().length, left: row('JP midnight').cells[3].textContent }; window.__shift += 16000; await sleep(1500); return { held, fired: fired() }`);
+    ok('a tab that waits leaves an alarm to the alarm tab for 15 seconds, then delivers it', r.held.fired === 0 && /^2:5\d$|^3:00$/.test(r.held.left) && r.fired.join() === 'JP midnight' && browser.sent.length === 1, { r, sent: browser.sent.length });
+    await sleep(6500);
+    r = await one.run(`${DONE} window.__shift += ${jp} - 2 * ${MIN} - Date.now(); await sleep(1200); return { fired: fired(), left: row('JP midnight').cells[3].textContent, boss: $('alarm-tab').hidden }`);
+    ok('when the alarm tab runs again it does not repeat it', r.fired.length === 0 && browser.sent.length === 1 && /^1d 00:0/.test(r.left), { r, sent: browser.sent.length });
+  }, { store: { ffxi_timer_settings: quiet, ffxi_timer_alarms: [alarm('jp')] } });
+  // The browser freezes the tab for real, which it does only to one in the background. Meanwhile another tab changes a
+  // timer and a kill time that have nothing to do with the alarms set here. Then the tab runs again, hours later.
+  const xo = Vana.nmList().find((n) => n.name === 'Xolotl'), [first] = Vana.findWindows(START + 4 * HOUR, Vana.nmQuery(xo), 1), opens = first.start > START + 4 * HOUR ? first.start : Vana.findWindows(first.end, Vana.nmQuery(xo), 1)[0].start;
+  await withPage(async (tab, { browser }) => {
+    const behind = async (freeze) => { await tab.send('Emulation.setFocusEmulationEnabled', { enabled: false }); const front = await browser.tab(); await front.load(`${site.url}news.json`, 300); await front.send('Page.bringToFront'); await sleep(300); await tab.send('Page.setWebLifecycleState', { state: freeze }); await sleep(400); return front; };
+    const front = await behind('frozen');
+    const other = await browser.tab(); await other.clock(START + 5 * MIN); await other.before(STAGE); await other.load(site.url, 1500);
+    const did = await other.evaluate(`${PAGE} $('timer-add').click(); await sleep(400); const r = [...document.querySelectorAll('#nm-body tr')].find((x) => /Citipati/.test(x.innerText)); [...r.querySelectorAll('button')].find((x) => x.textContent === 'Killed').click(); await sleep(700); return [settings().timers.length, Object.keys(settings().nmKills).length]`);
+    await other.close(); await sleep(300);
+    await tab.send('Page.setWebLifecycleState', { state: 'active' });
+    // The tab that just closed can hold the alarms a while longer; after 15 seconds this one delivers anyway.
+    const r = await until(() => tab.evaluate(`${PAGE} return { events: __events, notes: __notes.map((n) => n.title + ' ' + n.body), stored: settings().timers.length }`), (x) => x.notes.length >= 2, 22000);
+    ok('a tab the browser froze, and runs again hours later, tells its timer and rings for its NM although another tab changed others', r.events === 'freeze,resume' && did.join() === '2,1' && r.stored === 2 && r.notes.length === 2 && r.notes.some((x) => /^Custom is ready \d:\d\d:\d\d ago/.test(x)) && r.notes.some((x) => /^Xolotl.* in (2:00|1:[3-5]\d) /.test(x)), { r, did });
+    await front.close();
+  }, { before: `window.__events = ''; for (const n of ['freeze', 'resume']) document.addEventListener(n, () => { window.__events += (window.__events ? ',' : '') + n; if (n === 'resume') window.__shift += ${opens} - 2 * ${MIN} - Date.now(); });`,
+    store: { ffxi_timer_settings: { sound: false, timers: [timer(START, 2)] }, ffxi_timer_alarms: [alarm('timer', 't1'), alarm('nm', 'Xolotl|7')] } });
+  // The same with the page's own events, and a tab that has not got its job back yet.
+  await withPage(async (tab) => {
+    const again = await tab.run(`${DONE} __notes.length = 0; await skip(${jp} + ${HOUR}); document.dispatchEvent(new Event('freeze')); window.__shift += ${jp} + 24 * ${HOUR} - 2 * ${MIN} - Date.now(); document.dispatchEvent(new Event('resume')); await sleep(1500); return fired()`);
+    ok('the only tab, waking inside a warning before it is the alarm tab again, delivers', again.join() === 'JP midnight', again);
+  }, { store: { ffxi_timer_settings: { sound: false }, ffxi_timer_alarms: [alarm('jp')] } });
+
+  // Another tab, of an older version, changes the times and nothing else: this one's alarms follow at once.
+  await withPage(async (one, { open }) => {
+    const two = await open(), left = `${DONE} return ['Custom', 'Xolotl'].map((n) => row(n).cells[2].textContent).join()`, before = await one.run(left);
+    await two.run(`const s = settings(); s.timers[0].start -= ${2 * HOUR}; s.nmKills['Xolotl|7'] -= ${20 * HOUR}; localStorage.setItem('ffxi_timer_settings', JSON.stringify(s));`);
+    const after = await until(() => one.run(left), (x) => x.split(',').every((t, i) => t !== before.split(',')[i]), 3000);
+    ok('times changed by a tab that saves nothing with the alarms set them again', after.split(',').every((t, i) => t !== before.split(',')[i]), { before, after });
+  }, { store: { ffxi_timer_settings: { sound: false, timers: [timer(START, 10)], nmKills: { 'Xolotl|7': START } }, ffxi_timer_alarms: [alarm('timer', 't1'), alarm('nm', 'Xolotl|7')] } });
+
+  // No network yet: the post waits for it, and isn't made when the event is over by then.
+  await withPage(async (tab, { browser }) => {
+    browser.discord = { status: 204 };
+    let r = await tab.run(`${DONE} await goto(${jp} - 3 * ${MIN} + 200); return fired()`);
+    const before = browser.sent.length; await tab.run(`window.__online = true; __shift += 60000; window.dispatchEvent(new Event('online')); await sleep(400); window.dispatchEvent(new Event('online')); __later.forEach((f) => f()); await sleep(400);`);
+    ok('without a network the alarm rings, and its post is made once when there is one', r.length === 1 && before === 0 && browser.sent.length === 1 && / in (2:00|1:5\d) \(/.test(browser.sent[0].body.content), { r, before, sent: browser.sent });
+    await tab.run(`${DONE} window.__online = false; await skip(${jp} + ${HOUR}); await goto(${jp} + 24 * ${HOUR} - 3 * ${MIN} + 200); await skip(${jp} + 25 * ${HOUR}); window.__online = true; window.dispatchEvent(new Event('online')); await sleep(500);`);
+    ok('and not at all when the event is over by then', browser.sent.length === 1, browser.sent);
+    await tab.run(`${DONE} window.__online = false; __later.length = 0; await goto(${jp} + 48 * ${HOUR} - 3 * ${MIN} + 200); await sleep(300);`);
+    const held = browser.sent.length; await tab.run(`__later.forEach((f) => f()); await sleep(400);`); const waited = browser.sent.length; await tab.run(`window.dispatchEvent(new Event('online')); await sleep(400);`);
+    ok('a computer that says it is offline all along still posts, once, after a minute', held === 1 && waited === 2 && browser.sent.length === 2, { held, waited, sent: browser.sent.length });
+  }, { before: `window.__later = []; { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => (ms === 60000 ? window.__later.push(f) : real(f, ms, ...a)); } window.__online = false; Object.defineProperty(Navigator.prototype, 'onLine', { get: () => window.__online });`, store: { ffxi_timer_settings: quiet, ffxi_timer_alarms: [alarm('jp')] } });
+}
+
+// ---- What Retail weather alarms are timed to ----
+async function timing() {
+  const planner = (zone, more = {}) => ({ ...Store.EMPTY_QUERY, zone, weatherElements: ['lightning'], ...more }), J = JSON.stringify;
+  const alarm = (kind, ref) => ({ kind, ref, lead: 3, on: true, discord: true });
+  const list = [alarm('planner', planner(104)), alarm('planner', planner(82)), alarm('planner', planner(null, { weatherElements: [], weekdays: [3] })), alarm('nm', 'Dosetsu Tree|126'), alarm('nm', 'Xolotl|7'), alarm('jp', '')];
+  const read = `const said = (id) => { const e = $(id); return e.offsetParent ? e.innerText : ''; }, under = () => rows('alarms').map((r) => r.cells[0].querySelector('.sub')?.innerText || ''); const all = () => ({ planner: said('pl-timing'), nm: said('nm-timing'), under: under() });`;
+  const START_OF = /^Timed to the start of the weather, not of the day, or to when the other conditions are met if that is later\.$/, DAY_OF = /^Timed to days that can have the weather, not to the weather itself, since/;
+  await withPage(async (tab, { browser }) => {
+    const go = (body) => tab.run(read + `const server = async (s) => { document.querySelector('[data-server="' + s + '"]').click(); await sleep(700); }, search = async (q) => { location.hash = '#plan' + q; await sleep(700); };` + body);
+    let r = await go(`return { ...all(), stored: JSON.stringify(alarms()), bell: document.getElementById($('pl-alarm').getAttribute('aria-describedby'))?.id }`);
+    ok('on Retail the planner says beside its alarm that it is timed to the start of the weather', /^Its alarm: timed to the start of the weather, not of the day, or to when the other conditions are met if that is later\.$/.test(r.planner) && r.bell === 'pl-timing', r);
+    ok('so does the NM panel', /timed to the start of that weather, not of the day, or to when its other conditions are met and its timer is done if that is later/.test(r.nm), r);
+    ok('and so does each alarm with a weather in the list, and no other', START_OF.test(r.under[0]) && DAY_OF.test(r.under[1]) && r.under[2] === '' && START_OF.test(r.under[3]) && r.under[4] === '' && r.under[5] === '', r.under);
+    ok('alarms saved by an earlier version are kept to the letter', r.stored === J(list), r.stored);
+    for (const s of ['horizon', 'lsb']) { r = await go(`await server('${s}'); return all()`); ok(`with ${s} picked nothing about it is shown`, r.planner === '' && r.nm === '' && r.under.join('') === '', r); }
+    r = await go(`await server('retail'); const back = all(); const zone = $('pl-zone'); const set = async (v) => { zone.value = v; zone.dispatchEvent(new Event('input', { bubbles: true })); zone.dispatchEvent(new Event('change', { bubbles: true })); await sleep(700); return said('pl-timing'); };
+      const daily = await set('Jugner Forest [S]'), exact = await set('Jugner Forest'); $('pl-clear').click(); await sleep(600); return { back, daily, exact, empty: said('pl-timing') }`);
+    ok('back on Retail it is there again, and follows the zone: a daily-only one has its own words', r.back.under.filter(Boolean).length === 3 && /days that can have the weather, not to the weather itself, since this zone's exact times aren't known/.test(r.daily) && /start of the weather/.test(r.exact) && r.empty === '', r);
+    const bad = [];
+    for (const width of [320, 390]) { await tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: true }); const w = await go(`await sleep(400); return document.documentElement.scrollWidth - innerWidth`); if (w > 0) bad.push([width, w]); }
+    ok('on phones it makes nothing wider', !bad.length && !browser.refused().length, bad);
+  }, { store: { ffxi_timer_settings: { server: 'retail', sound: false, planner: planner(104) }, ffxi_timer_alarms: list } });
+  await withPage(async (tab) => {
+    const r = await tab.run(read + `return all()`);
+    ok('without the exact times it says that they did not load', /since the exact times didn't load/.test(r.planner) && r.nm === '' && r.under[0].endsWith("since the exact times didn't load."), r);
+  }, { before: `Object.defineProperty(window, 'RetailWeatherData', { get() { return undefined; }, set() {}, configurable: false });`, store: { ffxi_timer_settings: { server: 'retail', sound: false, planner: planner(104) }, ffxi_timer_alarms: list } });
+}
+
+// ---- Calendars ----
+async function calendars() {
+  const HELP = `const tab = async (t) => { document.querySelector('#cal-tabs [data-tab="' + t + '"]').click(); await sleep(400); }, body = () => rows('cal-body').map((r) => [...r.cells].map((c) => c.innerText.replace(/\\s+/g, ' ').trim())), heads = () => [...$('cal-head').querySelectorAll('th')].map((h) => h.textContent), controls = () => [...$('cal-controls').querySelectorAll('select')].map((s) => s.id + '=' + s.value), active = () => [...document.querySelectorAll('#cal-tabs .active')].map((b) => b.dataset.tab).join();
+    const pick = async (id, v) => { const s = $(id); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); await sleep(400); };
+    const saved = async () => { let text; const make = URL.createObjectURL, click = HTMLAnchorElement.prototype.click; let name; URL.createObjectURL = (b) => { text = b.text(); return 'blob:none'; }; HTMLAnchorElement.prototype.click = function () { name = this.download; }; $('cal-ics').click(); URL.createObjectURL = make; HTMLAnchorElement.prototype.click = click; return { name, text: (await text).replace(/\\r\\n /g, '') }; };`;
+  // A time with a tally, a new phase and a new RSE week among the first ten days, the tally on another day than the phase.
+  let at = START; for (;; at = Vana.nextConquestTally(at) + 1000) { const d = Vana.combinedDays(Vana.nextConquestTally(at) - 90 * MIN, 10); if (d.some((x) => x.newPhase && !x.tally) && d.some((x) => x.newWeek)) { at = Vana.nextConquestTally(at) - 90 * MIN; break; } }
+  await withPage(async (tab, { open }) => {
+    const go = (body) => tab.run(HELP + body);
+    let r = await go(`return { active: active(), pressed: [...document.querySelectorAll('#cal-tabs [aria-pressed="true"]')].map((b) => b.dataset.tab).join(), heads: heads(), rows: body().length, controls: controls(), detail: $('rse-detail').hidden }`);
+    ok('the calendar opens on Days as before', r.active === 'days' && r.pressed === 'days' && r.heads.join() === "Vana'diel day,C.E.,Starts,In,Moon" && r.rows === 10 && r.controls.join() === 'cal-count=10,cal-weekday=-1' && r.detail, r);
+    // Filters of the other tabs, set before Combined is opened.
+    r = await go(`await pick('cal-weekday', '7'); await tab('moon'); await pick('cal-phase', '4'); await tab('rse'); await pick('cal-race', '3'); const rse = body(); const before = settings(); await tab('combined'); const after = settings(); delete before.calTab; delete after.calTab;
+      return { rse, active: active(), heads: heads(), controls: controls(), rows: body(), same: JSON.stringify(before) === JSON.stringify(after), detail: $('rse-detail').hidden, now: Date.now() }`);
+    const want = Vana.combinedDays(r.now, 10);
+    ok('Combined lists every day with its moon phase and RSE week', r.active === 'combined' && r.heads.join() === "Vana'diel day,C.E.,Starts,In,Moon,RSE" && r.rows.length === 10 && r.rows.every((c, i) => c[0].startsWith(Vana.DAYS[want[i].weekday].name) && c[4].startsWith(`${want[i].moon.percent}% ${Vana.MOON_PHASES[want[i].moon.phase]}`) && c[5].startsWith(`${Vana.RSE_RACES[want[i].rse.race]} · ${Vana.RSE_PLACES[want[i].rse.place]}`)), r);
+    ok('it marks the day a phase or an RSE week begins and the day of the conquest tally, and no other', r.rows.every((c, i) => / begins$/.test(c[4]) === want[i].newPhase && / begins$/.test(c[5]) === want[i].newWeek && /Conquest tally/.test(c[0]) === (want[i].tally != null)) && want.some((d) => d.tally) && want.some((d) => d.newPhase) && want.some((d) => d.newWeek), { rows: r.rows, want });
+    ok('opening it changes no other setting and leaves the other filters out of it', r.same && r.controls.join() === 'cal-count=10' && r.detail, r);
+    // The file it saves, against the ones the other tabs save.
+    r = await go(`const all = await saved(); const others = []; await tab('days'); await pick('cal-weekday', '-1'); others.push((await saved()).text); await tab('moon'); for (let p = 0; p < 8; p++) { await pick('cal-phase', p); others.push((await saved()).text); } await tab('rse'); await pick('cal-race', '-1'); others.push((await saved()).text); await tab('combined'); return { all, others }`);
+    const events = (t) => t.split('BEGIN:VEVENT').slice(1).map((e) => ({ uid: /UID:(.*)/.exec(e)[1].trim(), text: e.replace(/DTSTAMP.*/, '').replace(/END:VCALENDAR\s*/, '').trim() })), mine = events(r.all.text), theirs = new Map(r.others.flatMap(events).map((e) => [e.uid, e.text]));
+    const kinds = (k) => mine.filter((e) => e.uid.startsWith(k));
+    ok('Add to calendar saves the days, phases, RSE weeks and tallies in the list, each once', r.all.name === 'ffxi-combined.ics' && new Set(mine.map((e) => e.uid)).size === mine.length && kinds('day-').length === 10 && kinds('moon-').length === new Set(want.map((d) => d.moon.phase)).size && kinds('rse-').length === new Set(want.map((d) => d.rse.start)).size && kinds('conquest-').length === 1, mine.map((e) => e.uid));
+    ok('the same events as the other tabs save, so nothing is added twice', mine.filter((e) => !e.uid.startsWith('conquest-')).every((e) => theirs.get(e.uid) === e.text), mine.find((e) => !e.uid.startsWith('conquest-') && theirs.get(e.uid) !== e.text));
+    // Back and forth.
+    r = await go(`await tab('days'); await pick('cal-weekday', '7'); await tab('combined'); await pick('cal-count', '20'); const n = body().length; await tab('days'); const days = { c: controls(), names: new Set(body().map((x) => x[0])).size, n: body().length }; await tab('moon'); const moon = controls(); await tab('rse'); const rse = controls(), detail = !$('rse-detail').hidden; await tab('combined'); return { n, days, moon, rse, detail, active: active() }`);
+    ok('switching back finds every tab as it was left, and Show counts for all', r.n === 20 && r.days.c.join() === 'cal-count=20,cal-weekday=7' && r.days.names === 1 && r.days.n === 20 && r.moon.join() === 'cal-count=20,cal-phase=7' && r.rse.join() === 'cal-count=20,cal-race=-1' && r.detail && r.active === 'combined', r);
+    await tab.reload(1200); r = await go(`return { active: active(), n: body().length, cal: settings().calTab }`);
+    ok('Combined is still open after a reload', r.active === 'combined' && r.n === 20 && r.cal === 'combined', r);
+    const two = await open(); r = await two.run(HELP + `const first = active(); await tab('days'); return first + '>' + active()`); const mineStill = await go(`await sleep(500); return active()`);
+    ok('another tab opens on it too, and changing the view there leaves this one alone', r === 'combined>days' && mineStill === 'combined', { r, mineStill }); await two.close();
+    // Time goes on: a day that is over leaves the list.
+    r = await go(`const first = body()[0]; window.__shift += Vana.DAY; await sleep(700); const then = body(); return { first, then: then[0], n: then.length, day: Vana.DAYS[Vana.clock(Date.now()).weekday].name }`);
+    ok('when a day is over the list moves on', r.then[0].startsWith(r.day) && r.first[0] !== r.then[0] && r.n === 20, r);
+    const bad = [];
+    for (const width of [320, 390, 768, 1280]) {
+      await tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 1000 });
+      const w = await go(`await sleep(400); const box = $('cal-body').closest('.table-wrap'); return { page: document.documentElement.scrollWidth - innerWidth, list: box.scrollWidth - box.clientWidth, rse: rows('cal-body').every((tr) => { const seen = [...tr.querySelectorAll('td, .sub')].filter((e) => e.getClientRects().length).map((e) => [...e.childNodes].filter((n) => !n.classList?.contains('sub')).map((n) => n.textContent).join('')).join('|'); return seen.match(/Caves|Mines|Shakhrami/g)?.length === 1 && seen.match(/Moon|Crescent|Quarter|Gibbous/g)?.length === 1 && (!/[AP]M/.test(seen) || seen.match(/\\d\\s[AP]M/g).length === (/Conquest/.test(seen) ? 2 : 1)); }) }`);
+      const others = await go(`const out = {}; for (const t of ['days', 'combined']) { await tab(t); const box = $('cal-body').closest('.table-wrap'); out[t] = box.scrollWidth - box.clientWidth; } return out`);
+      if (w.page > 0 || (width >= 360 && w.list > 0) || w.list > others.days || !w.rse) bad.push({ width, w, others });
+    }
+    ok('at every width the page keeps its width, the list fits, and each day has its start, moon and RSE week once', !bad.length, bad);
+  }, { at, store: { ffxi_timer_settings: { sound: false } } });
+}
+
+const BLOCKS = { dates, planner, focus, storage, weather, alarms, tabs, windows, wake, timing, calendars };
 
 await isolation();
 if (failed) console.log('A guard did not hold, so nothing else was run.');

@@ -1,5 +1,5 @@
 // Headlines from the official FINAL FANTASY XI site (playonline.com). Its feeds can't be read from a
-// page on another site, so the News workflow runs tools/fetch-news.mjs every hour and saves the newest
+// page on another site, so the News workflow runs tools/fetch-news.mjs a few times a day and saves the newest
 // headlines as news.json next to the page; the page reads that file when the news bar is opened. Only
 // titles, dates and links are kept, always as plain text, and only links to Square Enix's own sites.
 // Pure functions, shared by the page, the fetcher and the Node tests like vana.js.

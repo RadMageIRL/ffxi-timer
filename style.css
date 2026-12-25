@@ -498,6 +498,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-
   .facts { grid-template-columns: 1fr; }
   .grid .hide-sm { display: none; }
   .show-sm { display: block; }
+  .calendar .sub.show-sm { white-space: normal; }
   .grid.finder-exact td { white-space: normal; }
   .grid.finder-exact .zone-link { text-align: left; }
   .wx-now { gap: 6px; }

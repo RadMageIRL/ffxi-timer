@@ -145,7 +145,7 @@
     take('guildCraft', accept((v) => v === 'all' || ctx.crafts.has(v)));
     take('guildOpenOnly', bool);
     take('guildHolidays', bool);
-    take('calTab', oneOf(['days', 'moon', 'rse']));
+    take('calTab', oneOf(['days', 'moon', 'rse', 'combined']));
     take('calCount', oneOf([5, 10, 20, 40]));
     take('calWeekday', intIn(-1, 7));
     take('calPhase', accept((v) => v === 'fullnew' || (Number.isInteger(v) && v >= 0 && v <= 7)));
@@ -201,6 +201,8 @@
     if (typeof a.on !== 'boolean') { out.on = true; fixed = true; }
     // Alarms saved before the per-alarm Discord switch have no `discord` field, which means on.
     if (own(a, 'discord') && typeof a.discord !== 'boolean') { delete out.discord; fixed = true; }
+    // `after`: events up to this moment are skipped (see skipCurrent in app.js). Without it none are.
+    if (own(a, 'after') && !(Number.isFinite(a.after) && a.after > 0)) { delete out.after; fixed = true; }
     return { value: out, fixed };
   }
   function checkAlarms(raw, ctx, settings) {

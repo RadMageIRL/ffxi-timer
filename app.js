@@ -20,11 +20,12 @@
     const kill = settings.nmKills[nmKey(nm)], wait = nmWait(nm);
     return kill != null && wait ? kill + wait.min * 1000 : null;
   }
-  // The next chance after t: the first time its conditions hold once its timer is done.
+  // The chance open at t or the next one after it: when its conditions hold and its timer is done. It starts when
+  // the conditions did, or when the timer ran out if that was later.
   function nmNext(nm, t) {
-    const ready = nmReady(nm), from = ready && ready > t ? ready : t;
-    const [w] = V.findWindows(from, V.nmQuery(nm), 1);
-    return w ? { ...w, start: Math.max(w.start, from) } : null;
+    const ready = nmReady(nm);
+    const [w] = V.findWindows(Math.max(ready ?? t, t), V.nmQuery(nm), 1);
+    return w ? { ...w, start: Math.max(w.start, ready ?? w.start) } : null;
   }
   const shopName = (g) => (g.kind === 'guild' ? `${g.craft} guild` : `${g.craft} shop`);
   const miniMode = document.documentElement.classList.contains('mini-mode');
@@ -169,7 +170,7 @@
     return formats[key].format(t);
   }
   // Earth time with as much date as it needs to be unambiguous from now.
-  const earthWhen = (t, now) => earth(t, t - now < 18 * 3600000 ? 'time' : t - now < 6 * V.EARTH_DAY ? 'day' : 'date');
+  const earthWhen = (t, now) => earth(t, Math.abs(t - now) < 18 * 3600000 ? 'time' : Math.abs(t - now) < 6 * V.EARTH_DAY ? 'day' : 'date');
   // The same to the second, for weather changes.
   const earthSecond = (t, now) => earth(t, Math.abs(t - now) < 18 * 3600000 ? 'clock' : Math.abs(t - now) < 6 * V.EARTH_DAY ? 'dayclock' : 'dateclock');
   function countdown(ms) {
@@ -306,6 +307,7 @@
   const usable = (list) => list.filter((a) => SOURCES[a.kind].valid(a.ref));
   let alarms = usable(loadChecked(ALARMS_KEY, (v) => S.checkAlarms(v, STORE, settings)));
   const runtime = new Map(); // alarm id -> { event, due } or null when the source has no next event
+  const moved = new Set(); // alarms a setting set for another time, until they are armed again
   let alarmGen = 0;
   sync.alarmsText = read(ALARMS_KEY);
   sync.alarms = clone(alarms);
@@ -313,7 +315,7 @@
   // their armed events; new or changed ones re-arm; ones that are gone are forgotten.
   function takeAlarms(next) {
     const mine = new Map(alarms.map((a) => [alarmId(a), a]));
-    alarms = usable(next).map((a) => { const old = mine.get(alarmId(a)); if (old && same(old, a)) return old; runtime.delete(alarmId(a)); return a; });
+    alarms = usable(next).map((a) => { const old = mine.get(alarmId(a)); if (old && same(old, a)) return old; runtime.delete(alarmId(a)); moved.delete(alarmId(a)); return a; });
     const ids = new Set(alarms.map(alarmId));
     for (const id of [...runtime.keys()]) if (!ids.has(id)) runtime.delete(id);
   }
@@ -343,13 +345,24 @@
   // Alarms whose next event comes from a shared setting that changed re-arm: NM alarms on a new kill
   // time, timer alarms on a new start or another server's waits, guild alarms when guild holidays
   // come or go. Another server can also have other weather, which moves planner and NM alarms.
-  function rearmFor(before) {
-    const kinds = new Set();
-    if (before.server !== settings.server) { applyForecast(); kinds.add('planner'); kinds.add('nm'); }
-    if (!same(before.nmKills, settings.nmKills)) kinds.add('nm');
-    if (!same(before.timers, settings.timers) || before.server !== settings.server) kinds.add('timer');
-    if (holidaysOn(before) !== holidaysOn()) kinds.add('guild');
-    for (const a of alarms) if (kinds.has(a.kind)) runtime.delete(alarmId(a));
+  // Only the alarms whose own time changed: the others may be about to ring. `mine` when the change was made here.
+  function rearmFor(before, mine = false) {
+    const server = before.server !== settings.server, holidays = holidaysOn(before) !== holidaysOn();
+    if (server) applyForecast();
+    const times = (list, id) => { const x = list.find((y) => y.id === id); return x && [x.start, x.kind, x.hours]; };
+    moveAlarms({
+      planner: () => server,
+      nm: (key) => server || before.nmKills[key] !== settings.nmKills[key],
+      timer: (id) => server || !same(times(before.timers, id), times(settings.timers, id)),
+      guild: () => holidays,
+    }, mine);
+  }
+  // A change like that doesn't ring by itself, for an event whose warning has already begun. The tab it was made in
+  // saves that with the alarm; another tab that hears of it first goes by `moved`.
+  function moveAlarms(changed, mine = true) {
+    const list = alarms.filter((a) => changed[a.kind]?.(a.ref));
+    for (const a of list) { runtime.delete(alarmId(a)); if (mine) skipCurrent(a); else moved.add(alarmId(a)); }
+    if (mine && list.length) saveAlarms();
   }
   const hasAlarm = (id) => alarms.some((a) => alarmId(a) === id);
   function paintBell(b) {
@@ -359,23 +372,49 @@
   }
   const refreshBells = () => document.querySelectorAll('.bell[data-alarm]').forEach(paintBell);
 
+  // What happens to an alarm whose time comes while the page can't run, because the computer sleeps, the browser
+  // freezes the tab or the page is closed. On the first tick after that:
+  // - its event is still ahead: it fires at once, late, with the time that is left;
+  // - its event is over: nothing is said about it, and it is set for the first event after now, however many
+  //   were slept through. A ship that has left is no use to anyone;
+  // - a timer is the exception. It comes only once and stays ready, so it is told late, for up to a day.
+  // The delivery claims below keep all of this to once per event, also across tabs and reloads.
+  const TOLD_LATE = V.EARTH_DAY; // shorter than the claims are kept
+  const HANDOVER = 15000; // how long another tab leaves an alarm to the alarm tab
+  const SET_BACK = 60000; // a clock set back by more than this puts passed events ahead again
+  const toldLate = (a) => a.kind === 'timer';
+  const reach = (a, now) => (toldLate(a) ? now - TOLD_LATE : now); // events after this still matter at `now`
   function arm(a, after) {
     const event = SOURCES[a.kind].next(a.ref, after);
-    runtime.set(alarmId(a), event == null ? null : { event, due: event - a.lead * 60000 });
+    runtime.set(alarmId(a), event == null ? null : { event, due: event - a.lead * 60000, seen: null });
+    moved.delete(alarmId(a));
   }
+  // An alarm that is made, switched on or given another warning skips an event whose warning has already begun,
+  // rather than firing late there and then. `after` keeps that across reloads and tabs. One well past the
+  // warning was saved by a clock that has been set back since, and means nothing now.
+  function skipCurrent(a) { a.after = Date.now() + a.lead * 60000; }
+  function armNow(a, now) { arm(a, a.after <= now + a.lead * 60000 + SET_BACK ? Math.max(a.after, reach(a, now)) : reach(a, now)); }
+  let checkedAt = -Infinity;
   function checkAlarms(now) {
+    const setBack = now < checkedAt - SET_BACK;
+    checkedAt = now;
     // Each alarm on its own, so one that throws can't keep the others from firing. Every tab arms its
     // alarms and shows when they are next; only the alarm tab (below) delivers them.
     for (const a of alarms) safely('alarms', () => {
       if (!a.on) return;
       const id = alarmId(a);
-      // A fresh alarm skips an event already inside its warning, rather than firing late on creation.
-      if (!runtime.has(id)) arm(a, now + a.lead * 60000);
+      if (moved.has(id)) arm(a, now + a.lead * 60000);
+      else if (!runtime.has(id) || setBack || runtime.get(id)?.event <= reach(a, now)) armNow(a, now);
       const r = runtime.get(id);
       if (!r || now < r.due) return;
-      // Other tabs can't know an alarm this tab could not save, so this tab delivers it itself.
-      if (now < r.event && (alarmTab || unsaved.has('alarms'))) deliver(a, r.event);
-      if (alarms.includes(a)) arm(a, r.event); // unless reading storage just replaced it
+      // Other tabs leave it to the alarm tab, and try themselves only when that one has had its time: it may be
+      // asleep. Other tabs can't know an alarm this tab could not save, so this tab delivers that itself.
+      if (!alarmTab && !unsaved.has('alarms')) {
+        r.seen ??= now;
+        if (now - r.seen < HANDOVER) return;
+      }
+      deliver(a, r.event);
+      if (runtime.get(id) === r && alarms.includes(a)) arm(a, r.event); // unless reading storage just changed it
     });
   }
 
@@ -407,8 +446,8 @@
   // A tab the browser is about to freeze (Chrome's Energy Saver and the like fire 'freeze' first) or
   // put in its back-forward cache lets go of the lock and leaves the line, so a tab that is still running
   // delivers; it gets back in line when it runs again. The delivery claims keep the hand-over to one
-  // delivery. A browser that suspends a tab without either event can't be told apart from a slow one
-  // without polling, so the waiting tabs keep waiting until it runs again or the player clicks one.
+  // delivery. When a browser suspends the alarm tab without either event, the other tabs find each alarm
+  // unclaimed after HANDOVER and one of them delivers it.
   function standDown() {
     if (!locks) return;
     if (waiting) { const w = waiting; waiting = null; w.abort(); }
@@ -426,10 +465,11 @@
     pullAlarms();
     const id = alarmId(a), live = alarms.find((x) => alarmId(x) === id);
     if (!live || !live.on) return;
-    // The event has to be there still, and ahead. It needn't be the next one: with a long warning, an earlier one can
-    // be ahead as well, and has already rung.
-    if (Date.now() >= event || SOURCES[live.kind].next(live.ref, event - 1) !== event) { runtime.delete(id); return; }
-    if (await claim(`${id}@${event}`)) fire(live, event, Date.now());
+    // The event has to be there still, and ahead unless it can be told late. It needn't be the next one: with a long
+    // warning, an earlier one can be ahead as well, and has already rung.
+    const matters = () => event > reach(live, Date.now());
+    if (!matters() || SOURCES[live.kind].next(live.ref, event - 1) !== event) { armNow(live, Date.now()); return; }
+    if (await claim(`${id}@${event}`) && matters()) fire(live, event); // the computer can go to sleep in between
   }
   let ledger = null;
   function openLedger() {
@@ -474,13 +514,25 @@
     save(DELIVERED_KEY, done);
     return true;
   }
-  function fire(a, event, now) {
-    const title = SOURCES[a.kind].label(a.ref);
-    notify(title, `in ${countdown(event - now)} · ${vanaHM(event)} Vana'diel · ${earth(event, 'clock')} local`, alarmId(a));
+  function fire(a, event) {
+    const title = SOURCES[a.kind].label(a.ref), when = (now) => (now < event ? `in ${countdown(event - now)}` : `${countdown(now - event)} ago`);
+    notify(title, `${when(Date.now())} · ${vanaHM(event)} Vana'diel · ${earthSecond(event, Date.now())} local`, alarmId(a));
     // Discord gets the Earth time as a timestamp tag, which each reader sees in their own time zone.
     // Alarms saved before the per-alarm switch have no `discord` field and keep posting. The title can
     // hold a timer note, so the post turns mentions off (see postDiscord).
-    if (a.discord !== false) postDiscord(`**${title}** in ${countdown(event - now)} (${vanaHM(event)} Vana'diel, <t:${Math.round(event / 1000)}:T>)`);
+    if (a.discord !== false) online(() => {
+      if (event > reach(a, Date.now())) postDiscord(`**${title}** ${when(Date.now())} (${vanaHM(event)} Vana'diel, <t:${Math.round(event / 1000)}:T>)`);
+    });
+  }
+  // Just after waking, a computer often has no network yet. Then the post waits for it, and is still made once. It
+  // waits a minute at most, since some computers are said to be offline when they aren't.
+  const NETWORK_WAIT = 60000;
+  function online(send) {
+    if (navigator.onLine !== false) { send(); return; }
+    let waiting = true;
+    const go = () => { if (waiting) { waiting = false; send(); } };
+    window.addEventListener('online', go, { once: true });
+    setTimeout(go, NETWORK_WAIT);
   }
 
   // ---- Discord ----
@@ -527,7 +579,9 @@
     const i = alarms.findIndex((a) => alarmId(a) === id);
     if (i >= 0) { alarms.splice(i, 1); runtime.delete(id); }
     else {
-      alarms.push({ kind, ref, lead: settings.lead, on: true, discord: true });
+      const a = { kind, ref, lead: settings.lead, on: true, discord: true };
+      alarms.push(a);
+      skipCurrent(a);
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify, () => {});
     }
     saveAlarms();
@@ -781,6 +835,14 @@
     unresolved: "The exact times aren't known for this zone yet. The forecast below names the weathers that are likely each day.",
     missing: "The exact times didn't load, so this is a daily forecast, and in some zones it differs from retail's. Reload the page to try again.",
   };
+  // What an alarm with a weather condition counts down to on Retail. The other servers have only days, and a zone
+  // whose weather never changes has nothing to say about it.
+  const TIMING = {
+    settled: 'Timed to the start of the weather, not of the day, or to when the other conditions are met if that is later.',
+    unresolved: "Timed to days that can have the weather, not to the weather itself, since this zone's exact times aren't known.",
+    missing: "Timed to days that can have the weather, not to the weather itself, since the exact times didn't load.",
+  };
+  const weatherTiming = (zone) => (server().id !== 'retail' || zone == null ? '' : TIMING[exactLoaded ? Exact.status(zone) : 'missing'] || '');
   const weatherNote = (zone) => {
     const s = server();
     if (s.id !== 'retail') return SERVER_NOTES.wx[s.id];
@@ -793,12 +855,13 @@
     setText($('timer-server-note'), SERVER_NOTES.timer[s.id]);
     $('magic-hachirin').hidden = !s.hachirin;
     $('fishing-experimental').hidden = $('nm-experimental').hidden = !exactOn();
+    $('nm-timing').hidden = !exactOn();
   }
   function setServer(id) {
     if (!V.SERVERS[id] || id === settings.server) return;
     const before = clone(settings);
     settings.server = id;
-    rearmFor(before);
+    rearmFor(before, true);
     persist();
     paintServer();
     buildGuildFilter();
@@ -846,7 +909,7 @@
     // Retail has no guild holidays, so the switch is only offered for the other two.
     const holidays = server().holidays ? [chip('Guild holidays', settings.guildHolidays, () => {
       settings.guildHolidays = !settings.guildHolidays;
-      for (const a of alarms) if (a.kind === 'guild') runtime.delete(alarmId(a)); // re-arm for the new openings
+      moveAlarms({ guild: () => true }); // re-arm for the new openings
       persist(); buildGuildFilter();
     }, 'Close each guild and shop all day on its weekly holiday, for servers that keep guild holidays')] : [];
     refill($('guild-filter'), [
@@ -1231,21 +1294,32 @@
   // A short stable tag for a planner search, for UIDs.
   const tagOf = (s) => { let h = 5381; for (const ch of s) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); };
   const vanaSpan = (start, end) => `${V.DAYS[V.clock(start).weekday].name} ${vanaHM(start)} to ${V.DAYS[V.clock(end - 1).weekday].name} ${vanaHM(end)} Vana'diel`;
+  // Combined saves what its days hold: the days, every moon phase and RSE week in them, and the conquest tallies.
+  // Each has the UID it has in the other tabs, so a file from here and one from there don't add anything twice.
   function calendarEvents(now) {
-    return calendarItems(now).map((item) => {
-      if (settings.calTab === 'days') {
-        const d = V.DAYS[item.weekday];
-        return { uid: `day-${item.dayNumber}`, start: item.start, end: item.end, summary: `FFXI ${d.name}`,
-          description: `C.E. ${ceDate(item.start)}, ${item.moon.percent}% ${V.MOON_PHASES[item.moon.phase]}. ${V.ELEMENTS[d.element]} gets the day bonus, ${V.ELEMENTS[d.weak]} the penalty.` };
-      }
-      if (settings.calTab === 'moon') {
-        const a = V.moon(item.start), b = V.moon(item.end - 1);
-        return { uid: `moon-${a.phase}-${item.start}`, start: item.start, end: item.end, summary: `FFXI ${V.MOON_PHASES[a.phase]}`, description: `${a.percent}% to ${b.percent}%, ${vanaSpan(item.start, item.end)}.` };
-      }
-      const d = V.RSE_DUNGEONS[item.place], race = V.RSE_RACES[item.race], place = V.RSE_PLACES[item.place];
-      return { uid: `rse-${item.start}`, start: item.start, end: item.end, summary: `FFXI RSE: ${race} in ${place}`,
-        description: `Trade ${/^[AEIOU]/.test(d.key) ? 'an' : 'a'} ${d.key} to the Treasure Chest in ${place} for a Magical Pattern. A ??? there pops ${d.nm}, which can drop the ${V.RSE_GEAR[item.race].sachet}.` };
-    });
+    if (settings.calTab !== 'combined') return calendarItems(now).map((item) => calendarEvent(settings.calTab, item));
+    const days = calendarItems(now), end = days[days.length - 1].end;
+    const phases = V.MOON_PHASES.flatMap((_, p) => V.findWindows(now, { phases: [p] }, 2)).filter((w) => w.start < end).sort((a, b) => a.start - b.start);
+    return [
+      ...days.map((d) => calendarEvent('days', d)),
+      ...phases.map((w) => calendarEvent('moon', w)),
+      ...V.rseWeeks(now, days.length).filter((w) => w.start < end).map((w) => calendarEvent('rse', w)),
+      ...days.filter((d) => d.tally > now).map(({ tally }) => ({ uid: `conquest-${tally}`, start: tally, end: tally + V.EARTH_DAY / 96, summary: 'FFXI conquest tally', description: `${vanaHM(tally)} Vana'diel.` })),
+    ];
+  }
+  function calendarEvent(tab, item) {
+    if (tab === 'days') {
+      const d = V.DAYS[item.weekday];
+      return { uid: `day-${item.dayNumber}`, start: item.start, end: item.end, summary: `FFXI ${d.name}`,
+        description: `C.E. ${ceDate(item.start)}, ${item.moon.percent}% ${V.MOON_PHASES[item.moon.phase]}. ${V.ELEMENTS[d.element]} gets the day bonus, ${V.ELEMENTS[d.weak]} the penalty.` };
+    }
+    if (tab === 'moon') {
+      const a = V.moon(item.start), b = V.moon(item.end - 1);
+      return { uid: `moon-${a.phase}-${item.start}`, start: item.start, end: item.end, summary: `FFXI ${V.MOON_PHASES[a.phase]}`, description: `${a.percent}% to ${b.percent}%, ${vanaSpan(item.start, item.end)}.` };
+    }
+    const d = V.RSE_DUNGEONS[item.place], race = V.RSE_RACES[item.race], place = V.RSE_PLACES[item.place];
+    return { uid: `rse-${item.start}`, start: item.start, end: item.end, summary: `FFXI RSE: ${race} in ${place}`,
+      description: `Trade ${/^[AEIOU]/.test(d.key) ? 'an' : 'a'} ${d.key} to the Treasure Chest in ${place} for a Magical Pattern. A ??? there pops ${d.nm}, which can drop the ${V.RSE_GEAR[item.race].sachet}.` };
   }
   function plannerEvents(now, q) {
     const what = describeQuery(q), tag = tagOf(planKey(q));
@@ -1268,19 +1342,35 @@
     if (tab === 'rse') controls.push(selectOf('cal-race', 'Race', [[-1, 'Every race'], ...V.RSE_RACES.map((r, i) => [i, r])], settings.calRace, set('calRace')));
     refill($('cal-controls'), controls);
     // A trailing "-" marks a column hidden on narrow screens.
-    const heads = { days: ["Vana'diel day", 'C.E.-', 'Starts', 'In', 'Moon'], moon: ['Phase', 'Moon', 'Starts', 'Ends-', 'In'], rse: ['Race', 'Dungeon', 'Starts', 'Ends-', 'In'] }[tab];
+    const heads = { days: ["Vana'diel day", 'C.E.-', 'Starts', 'In', 'Moon'], moon: ['Phase', 'Moon', 'Starts', 'Ends-', 'In'], rse: ['Race', 'Dungeon', 'Starts', 'Ends-', 'In'],
+      combined: ["Vana'diel day", 'C.E.-', 'Starts-', 'In', 'Moon-', 'RSE-'] }[tab];
     $('cal-head').replaceChildren(el('tr', {}, heads.map((h) => el('th', { text: h.replace(/-$/, ''), class: h.endsWith('-') ? 'hide-sm' : null }))));
   }
   function calendarItems(now) {
     const n = settings.calCount;
     if (settings.calTab === 'days') return V.nextDays(now, n, settings.calWeekday < 0 ? null : settings.calWeekday);
     if (settings.calTab === 'rse') return V.rseWeeks(now, n, settings.calRace < 0 ? null : settings.calRace);
+    if (settings.calTab === 'combined') return V.combinedDays(now, n); // every day: the other tabs' filters stay with them
     const phases = settings.calPhase === 'fullnew' ? [V.FULL, V.NEW] : [Number(settings.calPhase)];
     return phases.flatMap((p) => V.findWindows(now, { phases: [p] }, n)).sort((a, b) => a.start - b.start).slice(0, n);
+  }
+  // Combined: a day with its moon phase and RSE week, and what begins or falls in it. On phones the start goes under
+  // the day, and the moon and the RSE week under the countdown.
+  function combinedRow(d, now, tr, when) {
+    const begins = (on) => (on ? el('span', { class: 'state now', text: 'begins' }) : null);
+    const moon = () => [`${d.moon.percent}% ${V.MOON_PHASES[d.moon.phase]} `, begins(d.newPhase)];
+    const rse = () => [`${V.RSE_RACES[d.rse.race]} · ${V.RSE_PLACES[d.rse.place]} `, begins(d.newWeek)];
+    const starts = earthWhen(d.start, now), under = (...parts) => el('div', { class: 'sub show-sm' }, ...parts);
+    when.td.append(under(...moon()), under(...rse()));
+    tr.append(
+      el('td', {}, dayName(d.weekday), under(starts), d.tally ? el('div', { class: 'sub', text: `Conquest tally ${earth(d.tally, 'time')}` }) : null),
+      el('td', { class: 'hide-sm', text: ceDate(d.start) }), el('td', { class: 'hide-sm', text: starts }), when.td,
+      el('td', { class: 'wrap hide-sm' }, ...moon()), el('td', { class: 'wrap hide-sm' }, ...rse()));
   }
   function calendarRow(item, now) {
     const tr = el('tr'), when = spanCell(tr, item.start, item.end);
     const tab = settings.calTab;
+    if (tab === 'combined') { combinedRow(item, now, tr, when); return { tr, update: when.update }; }
     if (tab === 'days') {
       tr.append(el('td', {}, dayName(item.weekday)), el('td', { class: 'hide-sm', text: ceDate(item.start) }), el('td', { text: earthWhen(item.start, now) }), when.td,
         el('td', { text: `${item.moon.percent}% ${V.MOON_PHASES[item.moon.phase]}` }));
@@ -1585,6 +1675,9 @@
     const exact = hasWeather(q) && V.hasExactWeather(q.zone);
     $('pl-chance').hidden = exact;
     $('pl-exact').hidden = !exact;
+    const timing = hasWeather(q) ? weatherTiming(q.zone) : '';
+    $('pl-timing').hidden = !timing;
+    setText($('pl-timing'), timing && `Its alarm: ${timing[0].toLowerCase()}${timing.slice(1)}`);
     liveRows($('pl-body'), `${JSON.stringify(q)}|${gen}`, now, () => {
       if (q.weatherElements.length && q.zone == null) return { rows: [emptyRow(5, 'Pick a zone for the weather condition.')] };
       if (isEmptyQuery(q)) return { rows: [emptyRow(5, 'Pick a day, a moon phase, an hour range, a moon percent or a zone\'s weather, or start from a preset.')] };
@@ -1700,7 +1793,7 @@
   function setKill(nm, t) {
     const key = nmKey(nm);
     if (t == null) delete settings.nmKills[key]; else settings.nmKills[key] = t;
-    runtime.delete(`nm:${key}`); // its alarm re-arms from the new time
+    moveAlarms({ nm: (k) => k === key }); // its alarm re-arms from the new time
     persist();
   }
   // A box for a date and time that is saved. The browser reports a change every time the digits so far
@@ -1744,14 +1837,16 @@
     const q = V.nmQuery(nm), fog = V.isFogOnly(nm), w = nmNext(nm, now), wait = nmWait(nm), kill = settings.nmKills[nmKey(nm)];
     const tr = el('tr'), when = w ? spanCell(tr, w.start, w.end) : null, c = w ? V.clock(w.start) : null, k = killCell(nm, kill, wait);
     const needs = [hoursText(fog ? q.hours : nm.hours), moonText(q), nm.weekday == null ? '' : V.DAYS[nm.weekday].name].filter(Boolean).join(' · ');
-    let next = el('span', { class: 'muted', text: 'never' });
+    let next = el('span', { class: 'muted', text: 'never' }), until = w ? w.end : Infinity; // drawn again then
     if (w) {
       next = el('span', {}, dayName(c.weekday), ` ${w.weathers ? earthSecond(w.start, now) : earthWhen(w.start, now)}`);
       if (w.weathers) next.append(' ', ...chipList(w.weathers));
       else if (nm.weather) {
-        // The slot the weather takes that day; for the morning fog, the slot of the roll that turns to Fog.
-        const wx = V.weatherOf(nm.zoneId, c.dayNumber), tier = V.weatherTier(wx, q.weatherIds);
+        // The slot the weather takes that day, or today once it is open; for the morning fog, the slot of the roll
+        // that turns to Fog.
+        const day = V.clock(Math.max(w.start, now)).dayNumber, wx = V.weatherOf(nm.zoneId, day), tier = V.weatherTier(wx, q.weatherIds);
         next.append(' ', el('span', { class: `state ${TIERS[tier].toLowerCase()}`, text: TIERS[tier] }), ' ', weatherChip(fog ? V.FOG : [wx.normal, wx.common, wx.rare][tier]));
+        until = Math.min(until, V.dayStartOf(day + 1));
       }
     }
     tr.append(
@@ -1762,19 +1857,19 @@
       el('td', { class: 'wrap sub hide-sm', text: popsText(nm) }),
       el('td', { class: 'wrap' }, next), when ? when.td : el('td', { text: '-' }), k.td,
       el('td', { class: 'c-bell' }, bell(`nm:${nmKey(nm)}`, `Alarm when ${nm.name} can next appear`)));
-    return { tr, id: nmKey(nm), update(n) { when?.update(n); k.update?.(n); }, start: w ? w.start : Infinity, end: w ? w.end : Infinity };
+    return { tr, id: nmKey(nm), update(n) { when?.update(n); k.update?.(n); }, start: w ? w.start : Infinity, until };
   }
   function renderNms(now) {
     $('nm-clear').hidden = !Object.keys(settings.nmKills).length;
     liveRows($('nm-body'), `${gen}`, now, () => {
       const rows = [...NM.values()].map((nm) => nmRow(nm, now)).sort((a, b) => a.start - b.start);
-      return { rows: rows.length ? rows : [emptyRow(8, 'No NMs loaded.')], expires: Math.min(...rows.map((r) => r.end)) };
+      return { rows: rows.length ? rows : [emptyRow(8, 'No NMs loaded.')], expires: Math.min(...rows.map((r) => r.until)) };
     });
     followCard();
   }
   function wireNms() {
     $('nm-clear').addEventListener('click', () => {
-      for (const key of Object.keys(settings.nmKills)) runtime.delete(`nm:${key}`);
+      moveAlarms({ nm: (key) => key in settings.nmKills });
       settings.nmKills = {};
       persist();
       focusOn($('nm-panel')); // the button goes away
@@ -1933,7 +2028,7 @@
     const x = timerOf(id);
     if (!x) return; // removed in another tab meanwhile
     x.start = t;
-    runtime.delete(`timer:${id}`); // its alarm re-arms from the new time
+    moveAlarms({ timer: (x) => x === id }); // its alarm re-arms from the new time
     persist();
   }
   function timerRow(x, now) {
@@ -1985,18 +2080,19 @@
 
   // ---- Alarm list ----
   function alarmRow(a) {
-    const id = alarmId(a), src = SOURCES[a.kind];
+    const id = alarmId(a), src = SOURCES[a.kind], nm = a.kind === 'nm' ? NM.get(a.ref) : null;
+    const timing = nm ? nm.weather && weatherTiming(nm.zoneId) : a.kind === 'planner' && hasWeather(a.ref) ? weatherTiming(a.ref.zone) : '';
     const next = el('span'), nextVana = el('div', { class: 'sub' }), inText = el('span', { class: 'count' });
-    const lead = el('select', { class: 'select', 'aria-label': 'Minutes of warning', onchange: (e) => { a.lead = +e.target.value; runtime.delete(id); saveAlarms(); } },
+    const lead = el('select', { class: 'select', 'aria-label': 'Minutes of warning', onchange: (e) => { a.lead = +e.target.value; skipCurrent(a); runtime.delete(id); saveAlarms(); } },
       LEADS.map((n) => { const o = el('option', { value: String(n), text: `${n} min before` }); o.selected = n === a.lead; return o; }));
-    const onOff = el('button', { class: 'button small', type: 'button', onclick: () => { a.on = !a.on; runtime.delete(id); saveAlarms(); } }, a.on ? 'On' : 'Off');
+    const onOff = el('button', { class: 'button small', type: 'button', onclick: () => { a.on = !a.on; if (a.on) skipCurrent(a); runtime.delete(id); saveAlarms(); } }, a.on ? 'On' : 'Off');
     // Only offered once a webhook is saved; the list rebuilds when that setting changes.
     const toDiscord = a.discord !== false;
     const discord = settings.discord ? el('button', { class: 'button small', type: 'button', 'aria-pressed': toDiscord ? 'true' : 'false', title: 'Also post this alarm to the Discord webhook',
       onclick: () => { a.discord = !toDiscord; saveAlarms(); } }, `Discord: ${toDiscord ? 'on' : 'off'}`) : null;
     const remove = el('button', { class: 'button small danger', type: 'button', 'aria-label': 'Remove alarm', onclick: () => { alarms = alarms.filter((x) => x !== a); runtime.delete(id); saveAlarms(); refreshBells(); } }, '×');
     const tr = el('tr', {},
-      el('td', { class: 'wrap' }, src.label(a.ref)),
+      el('td', { class: 'wrap' }, src.label(a.ref), timing ? el('div', { class: 'sub', text: timing }) : null),
       el('td', {}, lead), el('td', {}, next, nextVana), el('td', {}, inText), el('td', { class: 'actions' }, onOff, discord ? ' ' : null, discord, ' ', remove));
     return { tr, id, update(now) {
       const r = a.on ? runtime.get(id) : null;
@@ -2277,7 +2373,7 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     setText($('hour-toggle'), hour12() ? '12h' : '24h');
     setText($('sound-toggle'), `Sound: ${settings.sound ? 'on' : 'off'}`);
     document.querySelectorAll('#route-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === settings.routeTab));
-    document.querySelectorAll('#cal-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === settings.calTab));
+    document.querySelectorAll('#cal-tabs button').forEach((b) => { const on = b.dataset.tab === settings.calTab; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   }
   function wire() {
     document.querySelectorAll('.bell[data-alarm]').forEach((b) => { if (!b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', BELL); paintBell(b); });
@@ -2441,9 +2537,9 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
       const text = read(THEME_KEY), theme = S.checkTheme(text);
       if (text !== undefined && !unsaved.has('theme') && theme !== themeMode) applyTheme(theme);
     };
-    window.addEventListener('pageshow', (e) => { if (e.persisted) { catchUp(); standUp(); } });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) { catchUp(); standUp(); tick(); } });
     document.addEventListener('freeze', standDown);
-    document.addEventListener('resume', () => { catchUp(); standUp(); });
+    document.addEventListener('resume', () => { catchUp(); standUp(); tick(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') catchUp(); });
   }
   tick();

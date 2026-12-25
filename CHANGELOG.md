@@ -2,6 +2,30 @@
 
 Every version of ffxi-timer and what changed in it, newest first. Dates are the day I released each one.
 
+## v1.1.1 (2026-12-25)
+
+Added
+- **Combined** in the Calendars panel, beside Days, Moon and RSE: every Vana'diel day in one list with its moon phase, its RSE week and the conquest tally when it falls in that day, and a mark where a phase or an RSE week begins. Days is still what opens first, and every tab keeps its filters. **Add to calendar** saves everything in the list, and an event saved from another tab isn't added twice.
+- With Retail picked, the page says what an alarm with a weather condition is timed to: the start of the weather, or when the other conditions are met if that is later. In zones with only a daily forecast it is timed to days that can have the weather. It says so in the planner, in the Notorious monsters panel and under the alarm in the list. The alarms themselves work as in v1.1.0.
+
+Fixed
+- An NM whose window is already open showed the time its row was drawn as the start of the window. It now shows when the window opened, or when the NM's timer ran out if that was later. The planner also gives the real start of a daily forecast that has named a weather for more than 84 days in a row.
+- Alarms after the computer slept or the browser suspended the page:
+  - Every alarm is set from the present at once. An alarm used to go through each event it had slept through, one at a time, and could miss the next one meanwhile.
+  - An alarm whose event is still ahead goes off as soon as the page runs again. It could be lost when the page was opened or reloaded inside its warning, or before its tab was delivering alarms again, or when another tab had changed any timer or kill time.
+  - A timer that got ready in the meantime is announced once, with how long ago, for up to a day. It used to be dropped.
+  - When the tab that delivers alarms is suspended without notice, another open tab delivers an alarm 15 seconds after it is due.
+  - A Discord post waits up to a minute for the computer to have a network, and is dropped if the event is over by then.
+- After the computer's clock is set back, alarms are set again from the present. They used to stay on the event they had reached.
+- An alarm made inside its own warning still skips that event, now after a reload too, and rings for it after all if you give it a shorter warning.
+
+Maintenance
+- The GitHub Actions workflows use `actions/checkout` and `actions/setup-node` v7, which run on Node 24, in place of v4 on Node 20. The tests still run on Node 22 and 24, and the workflows have the same permissions.
+- The News workflow's comment says how often GitHub really starts it, about three times a day.
+
+Tests
+- `tests/app.mjs` has four new parts: `windows` (NM windows), `wake` (sleep, restarts, clock changes and suspended tabs, on all three servers), `timing` (the notes on weather alarms) and `calendars`.
+
 ## v1.1.0 (2026-12-25)
 
 Added

@@ -1139,6 +1139,64 @@ test('the page and the README do not promise hourly news', () => {
   for (const f of ['app.js', 'index.html', 'README.md']) assert.doesNotMatch(repoFile(f), /(checks|checked|new ones|refreshes it) every hour/, f);
 });
 
+// ---- v1.1.1 ----
+test('a window of daily weather that has been open for months keeps its real start', () => {
+  // Zone 109 has rain or a squall in its table for 117 days in a row, from day 410 of the cycle.
+  const q = { zone: 109, weatherIds: [6, 7] }, first = CYCLE_START + 410;
+  for (const day of [0, 50, 84, 85, 100, 116]) {
+    const [w] = V.findWindows(at(first + day, 13, 20), q, 1);
+    assert.deepEqual([w.start, w.end], [at(first), at(first + 117)], `after ${day} days`);
+  }
+  assert.equal(V.findWindows(at(first + 117, 1), q, 1)[0].start > at(first + 117), true);
+});
+test('weather that is in the table every day has no start, so its window goes back one moon cycle', () => {
+  const always = V.weatherZones().find((z) => { for (let n = 0; n < 2160; n++) if (V.weatherOf(z.id, n).normal !== V.weatherOf(z.id, 0).normal) return false; return true; });
+  const [w] = V.findWindows(at(CYCLE_START, 5), { zone: always.id, weatherIds: [V.weatherOf(always.id, 0).normal] }, 1);
+  assert.equal(w.start, at(CYCLE_START - 84));
+});
+test('the combined calendar has the days of the Days tab, with the moon, RSE and conquest tally of the others', () => {
+  for (const t of [RSE_ANCHOR, at(FIRESDAY, 13, 5), Date.UTC(2026, 11, 27, 14, 59, 59), Date.UTC(2026, 11, 27, 15), Date.UTC(2027, 1, 3, 3)]) {
+    const days = V.combinedDays(t, 200), plain = V.nextDays(t, 200);
+    assert.equal(days.length, 200);
+    days.forEach((d, i) => {
+      for (const k of ['start', 'end', 'weekday', 'dayNumber', 'moon']) assert.deepEqual(d[k], plain[i][k]);
+      const r = V.rse(d.start);
+      assert.deepEqual([d.rse.race, d.rse.place, d.rse.start], [r.race, r.place, r.start]);
+      assert.equal(d.newWeek, d.weekday === 0);
+      assert.equal(d.newPhase, V.moon(d.start).phase !== V.moon(d.start - 1).phase);
+    });
+    // Each tally is in the one day it falls in.
+    const tallies = []; for (let x = days[0].start - 1; (x = V.nextConquestTally(x)) < days[199].end;) tallies.push(x);
+    assert.deepEqual(days.filter((d) => d.tally != null).map((d) => d.tally), tallies);
+    assert.ok(tallies.length >= 1 && days.every((d) => d.tally == null || (d.tally >= d.start && d.tally < d.end)));
+  }
+});
+test('the calendar starts on Days, and Combined is a fourth tab beside the three it had', () => {
+  assert.equal(checkS(undefined).value.calTab, 'days');
+  for (const tab of ['days', 'moon', 'rse', 'combined']) assert.equal(checkS({ calTab: tab }).value.calTab, tab);
+  for (const bad of ['both', '', 4, null]) assert.equal(checkS({ calTab: bad }).value.calTab, 'days');
+  const tabs = /id="cal-tabs">([\s\S]*?)<\/div>/.exec(html)[1];
+  assert.deepEqual([...tabs.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]), ['days', 'moon', 'rse', 'combined']);
+});
+test('an alarm keeps the time it skips to, a bad one goes, and older alarms are left as they are', () => {
+  const a = { kind: 'jp', ref: '', lead: 3, on: true, discord: true };
+  assert.deepEqual(checkA([{ ...a, after: 1798135380940 }]), { value: [{ ...a, after: 1798135380940 }], notes: [] });
+  assert.deepEqual(checkA([a]).value, [a]);
+  for (const after of ['soon', null, NaN, Infinity, -5, 0, {}]) assert.deepEqual(checkA([{ ...a, after }]).value, [a]);
+});
+test('the workflows use actions that run on a current Node, ask for no more than they need, and test on Node 22 and 24', () => {
+  const testFlow = repoFile('.github/workflows/test.yml'), news = repoFile('.github/workflows/news.yml');
+  for (const w of [testFlow, news]) {
+    const uses = [...w.matchAll(/uses: (\S+)@v(\d+)/g)];
+    assert.ok(uses.length >= 2);
+    for (const [, name, version] of uses) assert.ok(['actions/checkout', 'actions/setup-node'].includes(name) && +version >= 5, `${name}@v${version}`);
+  }
+  assert.match(testFlow, /permissions:\s+contents: read\n/);
+  assert.match(news, /permissions:\s+contents: write\n/);
+  assert.match(testFlow, /\[22, 24\]/);
+  assert.doesNotMatch(news, /every hour and commits/);
+});
+
 // ---- Retail's weather schedule ----
 retailWeather(test);
 

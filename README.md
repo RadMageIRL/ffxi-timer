@@ -1,4 +1,4 @@
-# ffxi-timer v1.1.0
+# ffxi-timer v1.1.1
 
 A Vana'diel clock and schedule board for Final Fantasy XI: the time, the moon, every airship and ferry, guild and shop hours, RSE, weather and where to find it, a planner for lining conditions up, and alarms. It follows in the footsteps of Pyogenes' [FFXI Time Information](https://www.pyogenes.com/ffxi/timer/v2.html) page, rebuilt with current schedule data.
 
@@ -50,8 +50,9 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 
 **Calendars and RSE**
 - Day, moon and RSE calendars, filterable by weekday, phase or race
+- **Combined** puts them in one list: every Vana'diel day with its moon phase, its RSE week and the conquest tally when it falls in that day, and a mark where a phase or an RSE week begins. The other tabs keep their filters
 - RSE details for any week: the chest key to trade, every monster that drops it, your race's set pieces, and the ??? that pops the sachet NM
-- **Add to calendar** downloads the listed days, moon phases or RSE weeks as an .ics file for Google Calendar, Outlook or Apple Calendar, each with a reminder
+- **Add to calendar** downloads the listed days, moon phases or RSE weeks, or with Combined all of them and the conquest tallies, as an .ics file for Google Calendar, Outlook or Apple Calendar, each with a reminder
 
 **Converter**
 - One moment in Earth and Vana'diel time: change either side and the other follows
@@ -60,7 +61,7 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 **Planner**
 - Pick weekdays, an hour range, moon phases or a moon percent, and a zone's weather; it lists when they next line up in Earth time
 - Weekdays, the moon and the weather table all repeat within 15,120 Vana'diel days and the planner searches all of them, so for weekdays, hours and the moon "never" means never; with a weather condition it means no day's forecast names that weather, which can still come up
-- With Retail picked, a weather condition in a zone with exact times is met only while the zone has that weather, so the windows start and end to the second
+- With Retail picked, a weather condition in a zone with exact times is met only while the zone has that weather, so the windows start and end to the second. An alarm for such a search is timed to the start of the weather, or to when the other conditions are met if that is later; in a zone with only the daily forecast it is timed to days that can have the weather. The page says which beside the alarm
 - **Save** keeps a search beside the presets, and each saved search can have its own alarm
 - **Add to calendar** downloads the next eight windows as an .ics file
 - **Copy link** shares a planner search, a zone's forecast or a weather finder search as a URL
@@ -92,7 +93,8 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 **Alarms**
 - A bell on any departure, shop opening, reset, moon phase or planner window
 - A toast, a chime and a browser notification, plus an optional post to a Discord channel through a webhook, switchable per alarm
-- With several tabs open, they all show the same alarms and settings, and one tab delivers each alarm: the one you last clicked or typed in. When that tab closes, another open tab takes over
+- With several tabs open, they all show the same alarms and settings, and one tab delivers each alarm: the one you last clicked or typed in. When that tab closes, or doesn't deliver an alarm within 15 seconds, another open tab takes over
+- After the computer sleeps, the browser suspends the page or you open it again, every alarm is set from the present at once: one whose event is still ahead goes off late, with the time that is left, and one whose event is over is set for the next. A timer that got ready in the meantime is announced once, up to a day late. Nothing is announced or posted twice
 - A **Mini clock** that stays on top of the game window (Chrome and Edge) and shows your starred routes and zones
 
 **Server rules**
@@ -184,7 +186,7 @@ No dependencies. The tests cover the clock, moon, RSE, resets, every ship schedu
 
 `tests/retail-weather.mjs` holds the tests of retail's weather schedule, which `tests/run.mjs` runs: the seven timed changes with and without the delay, every change and every day's names in every zone against the Python program (`tests/fixtures/retail-weather-reference.json` has its checksums), the ends of days and cycles, and that HorizonXI and LSB still give the answers v1.0.3 gave.
 
-`tests/smoke.mjs` opens the page in headless Chrome over its DevTools protocol (`CHROME=<path>` picks the browser) with empty storage, after a reload, and with saved data from v0.8. It checks that every file loads, nothing comes from another site, nothing logs an error, and the main controls work. `tests/app.mjs` covers what the page does over time and with real input: typed dates, keyboard focus, storage that fails, alarms, Discord posts and several tabs; `node tests/app.mjs alarms` runs one part. Both start Chrome through `tests/browser.mjs`, which holds every request the page makes, so a test can't reach Discord or any other site, and fails if the page tries. GitHub Actions runs all three on every push and pull request (`.github/workflows/test.yml`).
+`tests/smoke.mjs` opens the page in headless Chrome over its DevTools protocol (`CHROME=<path>` picks the browser) with empty storage, after a reload, and with saved data from v0.8. It checks that every file loads, nothing comes from another site, nothing logs an error, and the main controls work. `tests/app.mjs` covers what the page does over time and with real input: typed dates, keyboard focus, storage that fails, alarms, Discord posts, several tabs, NM windows, sleep and wake, and the calendars; `node tests/app.mjs alarms` runs one part. Both start Chrome through `tests/browser.mjs`, which holds every request the page makes, so a test can't reach Discord or any other site, and fails if the page tries. GitHub Actions runs all three on every push and pull request (`.github/workflows/test.yml`).
 
 `store.js` checks saved settings and alarms before the page uses them. Anything it can't use is repaired or reset on its own, and from a list only the bad entries go. The tests run it on damaged data of many kinds and on `tests/fixtures/v0.8-storage.json`, saved data from v0.8, which has to come back unchanged.
 

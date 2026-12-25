@@ -1,8 +1,9 @@
-# Fetches the newest headlines from the official FINAL FANTASY XI site every hour and commits news.json
-# when they changed, which republishes the site with them. No packages are installed. The time is 17
-# minutes past the hour because GitHub delays more runs on the hour; it can still start a few minutes
-# late, which is fine for news. GitHub pauses timed workflows in a public repo after 60 days without
-# activity in it; "Enable workflow" on the Actions tab starts it again.
+# Fetches the newest headlines from the official FINAL FANTASY XI site and commits news.json when they
+# changed, which republishes the site with them. No packages are installed. It is set to every hour, but
+# GitHub starts it about three times a day, usually 4 to 15 hours apart, which is fine for news. The time
+# is 17 minutes past the hour because GitHub delays more runs on the hour. GitHub pauses timed workflows
+# in a public repo after 60 days without activity in it; "Enable workflow" on the Actions tab starts it
+# again.
 name: News
 
 on:
@@ -22,8 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Fetch the headlines
