@@ -316,7 +316,20 @@ button.wx:hover { box-shadow: 0 0 0 1px currentColor; }
 .state.common { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 60%, transparent); }
 .state.rare { color: var(--muted); }
 .state.always { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.state.experimental { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 60%, transparent); background: color-mix(in srgb, var(--gold) 10%, transparent); }
+.show-sm { display: none; }
+.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .wx-line { white-space: nowrap; }
+/* The weather now, the countdown and the next weather, side by side on every screen. */
+.wx-now { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.wx-card { border: 1px solid var(--border); border-radius: 7px; background: var(--surface-raised); padding: 10px 12px; min-width: 0; }
+.wx-card .sub { color: var(--muted); font-size: 11px; margin-top: 4px; }
+.wx-big { font-size: 22px; line-height: 30px; margin-top: 4px; }
+.wx-big .wx { font-size: 15px; padding-inline: 10px; }
+.wx-days > summary { display: none; }
+.wx-days.foldable { margin-top: 14px; }
+.wx-days.foldable > summary { display: list-item; cursor: pointer; color: var(--muted); font-size: 12px; min-height: 24px; line-height: 24px; }
+.wx-days.foldable > summary:hover { color: var(--accent); }
 .zone-input { width: 230px; border-radius: 5px; }
 .zone-input.invalid, .select.invalid { border-color: var(--danger); color: var(--danger); }
 .select.wide { width: min(460px, 100%); border-radius: 5px; }
@@ -484,6 +497,13 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-
   .hero { grid-template-columns: 1fr; }
   .facts { grid-template-columns: 1fr; }
   .grid .hide-sm { display: none; }
+  .show-sm { display: block; }
+  .grid.finder-exact td { white-space: normal; }
+  .grid.finder-exact .zone-link { text-align: left; }
+  .wx-now { gap: 6px; }
+  .wx-card { padding: 8px; }
+  .wx-big { font-size: 18px; }
+  .wx-big .wx { font-size: 13px; padding-inline: 7px; }
   .rse-cols { grid-template-columns: 1fr; }
   .grid td.place { white-space: normal; }
   .simple-board .grid td.route-name, .zones-card .grid td.wx-line { white-space: normal; }

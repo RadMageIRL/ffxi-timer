@@ -24,7 +24,7 @@
   function nmNext(nm, t) {
     const ready = nmReady(nm), from = ready && ready > t ? ready : t;
     const [w] = V.findWindows(from, V.nmQuery(nm), 1);
-    return w ? { start: Math.max(w.start, from), end: w.end } : null;
+    return w ? { ...w, start: Math.max(w.start, from) } : null;
   }
   const shopName = (g) => (g.kind === 'guild' ? `${g.craft} guild` : `${g.craft} shop`);
   const miniMode = document.documentElement.classList.contains('mini-mode');
@@ -51,6 +51,12 @@
     return value;
   }
   const settings = loadChecked(SETTINGS_KEY, (v) => S.checkSettings(v, STORE));
+  // With Retail picked, all weather on the page comes from retail's schedule (retail-weather.js): exact times where
+  // they are known, the day's names elsewhere. With the other servers, or when that file didn't load, all of it comes
+  // from the table in weather-data.js. Never some of each.
+  const Exact = window.RetailWeather, exactLoaded = !!(Exact && Exact.ready());
+  const applyForecast = () => V.useForecast(settings.server === 'retail' && exactLoaded ? Exact : null);
+  applyForecast();
   let gen = 0; // bumped on any settings change so every list rebuilds
 
   // ---- Several tabs ----
@@ -151,9 +157,11 @@
       formats[key] = new Intl.DateTimeFormat(undefined, {
         full: { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: h12 },
         clock: { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: h12 },
+        dayclock: { weekday: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: h12 },
         time: { hour: 'numeric', minute: '2-digit', hour12: h12 },
         day: { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: h12 },
         date: { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: h12 },
+        dateclock: { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: h12 },
         news: { month: 'short', day: 'numeric' },
         jst: { timeZone: 'Asia/Tokyo', weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' },
       }[kind]);
@@ -162,6 +170,8 @@
   }
   // Earth time with as much date as it needs to be unambiguous from now.
   const earthWhen = (t, now) => earth(t, t - now < 18 * 3600000 ? 'time' : t - now < 6 * V.EARTH_DAY ? 'day' : 'date');
+  // The same to the second, for weather changes.
+  const earthSecond = (t, now) => earth(t, Math.abs(t - now) < 18 * 3600000 ? 'clock' : Math.abs(t - now) < 6 * V.EARTH_DAY ? 'dayclock' : 'dateclock');
   function countdown(ms) {
     if (ms <= 0) return '0:00';
     const s = Math.ceil(ms / 1000), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -240,9 +250,10 @@
   // where the list can change order or lose rows.
   function liveRows(tbody, key, now, build) {
     let place = null;
-    if ((tbody._key !== key || now >= tbody._expires) && !inUse(tbody)) {
+    // Also when the clock was set back, since the rows are for the time they were made at and later.
+    if ((tbody._key !== key || now >= tbody._expires || now < tbody._made) && !inUse(tbody)) {
       const { rows, expires = Infinity } = build();
-      tbody._key = key; tbody._expires = expires; tbody._rows = rows;
+      tbody._key = key; tbody._expires = expires; tbody._rows = rows; tbody._made = now;
       for (const r of rows) r.tr._id = r.id;
       place = placeIn(tbody);
       tbody.replaceChildren(...rows.map((r) => r.tr));
@@ -331,9 +342,10 @@
   }
   // Alarms whose next event comes from a shared setting that changed re-arm: NM alarms on a new kill
   // time, timer alarms on a new start or another server's waits, guild alarms when guild holidays
-  // come or go.
+  // come or go. Another server can also have other weather, which moves planner and NM alarms.
   function rearmFor(before) {
     const kinds = new Set();
+    if (before.server !== settings.server) { applyForecast(); kinds.add('planner'); kinds.add('nm'); }
     if (!same(before.nmKills, settings.nmKills)) kinds.add('nm');
     if (!same(before.timers, settings.timers) || before.server !== settings.server) kinds.add('timer');
     if (holidaysOn(before) !== holidaysOn()) kinds.add('guild');
@@ -414,7 +426,9 @@
     pullAlarms();
     const id = alarmId(a), live = alarms.find((x) => alarmId(x) === id);
     if (!live || !live.on) return;
-    if (SOURCES[live.kind].next(live.ref, Date.now()) !== event) { runtime.delete(id); return; }
+    // The event has to be there still, and ahead. It needn't be the next one: with a long warning, an earlier one can
+    // be ahead as well, and has already rung.
+    if (Date.now() >= event || SOURCES[live.kind].next(live.ref, event - 1) !== event) { runtime.delete(id); return; }
     if (await claim(`${id}@${event}`)) fire(live, event, Date.now());
   }
   let ledger = null;
@@ -744,7 +758,7 @@
   const OLDER_LSB = "LandSandBoat servers from before the December 2026 weather update stay with a day's three weathers: the usual about half the time, the common about a third, the rare about one time in seven. Updated ones can have other weather too.";
   const SERVER_NOTES = {
     wx: {
-      retail: "On retail, an elemental weather the forecast names comes up on about 9 in 10 of those days, whether it is the usual, the common or the rare one. About 4 in 10 elemental weathers start on a day that doesn't name them, so a weather can still come when the forecast leaves it out.",
+      retail: "Retail's weather follows a schedule that repeats every 2,160 Vana'diel days, and these times are worked out from it. In a recording from Jugner Forest, seven changes came within 2 seconds of them. The other zones haven't been timed in the game, and a game update can change the schedule.",
       horizon: OLDER_LSB, lsb: OLDER_LSB,
     },
     nm: {
@@ -761,12 +775,24 @@
       lsb: "These are LandSandBoat's default waits; if your server uses others, pick Custom and enter the hours.",
     },
   };
+  // What the Weather panel says on Retail in the zones the note above isn't about.
+  const RETAIL_WX = {
+    constant: 'The weather here never changes.',
+    unresolved: "The exact times aren't known for this zone yet. The forecast below names the weathers that are likely each day.",
+    missing: "The exact times didn't load, so this is a daily forecast, and in some zones it differs from retail's. Reload the page to try again.",
+  };
+  const weatherNote = (zone) => {
+    const s = server();
+    if (s.id !== 'retail') return SERVER_NOTES.wx[s.id];
+    return !exactLoaded ? RETAIL_WX.missing : RETAIL_WX[Exact.status(zone)] || SERVER_NOTES.wx.retail;
+  };
   function paintServer() {
     const s = server();
     document.querySelectorAll('#server-tabs button').forEach((b) => { const on = b.dataset.server === s.id; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
-    for (const [id, notes] of [['wx-server-note', SERVER_NOTES.wx], ['nm-server-note', SERVER_NOTES.nm], ['fish-server-note', SERVER_NOTES.fish]]) { $(id).hidden = !notes[s.id]; setText($(id), notes[s.id] || ''); }
+    for (const [id, notes] of [['nm-server-note', SERVER_NOTES.nm], ['fish-server-note', SERVER_NOTES.fish]]) { $(id).hidden = !notes[s.id]; setText($(id), notes[s.id] || ''); }
     setText($('timer-server-note'), SERVER_NOTES.timer[s.id]);
     $('magic-hachirin').hidden = !s.hachirin;
+    $('fishing-experimental').hidden = $('nm-experimental').hidden = !exactOn();
   }
   function setServer(id) {
     if (!V.SERVERS[id] || id === settings.server) return;
@@ -777,6 +803,7 @@
     paintServer();
     buildGuildFilter();
     buildTimerKinds();
+    buildFinderChips();
   }
 
   // ---- Guilds ----
@@ -875,6 +902,15 @@
     setClass(star, `button small star-btn${starred ? ' on' : ''}`);
     star.setAttribute('aria-pressed', starred ? 'true' : 'false');
     $('wx-fog').hidden = !V.hasMorningFog(zone);
+    const exact = V.hasExactWeather(zone);
+    setText($('wx-server-note'), weatherNote(zone));
+    $('wx-experimental').hidden = !exact;
+    $('wx-exact').hidden = !exact;
+    paintExactWeather(now, exact || (exactOn() && Exact.status(zone) === 'constant') ? zone : null);
+    if (exact) renderComing(now, zone);
+    // Where the times are known, the day by day forecast is folded away under them.
+    const days = $('wx-days');
+    if (days._exact !== exact) { days._exact = exact; days.open = !exact; days.classList.toggle('foldable', exact); paintWeatherCount(); }
     liveRows($('wx-body'), `${zone}|${settings.wxCount}|${gen}`, now, () => {
       if (!ZONE_NAME.has(zone)) return { rows: [emptyRow(6, 'Pick a zone to see its weather.')] };
       const days = V.nextDays(now, settings.wxCount);
@@ -885,6 +921,47 @@
         return { tr, id: d.start, update: when.update };
       }) };
     });
+  }
+  const exactOn = () => server().id === 'retail' && exactLoaded;
+  // Three cards: the weather now, how long until it changes, and what comes then. One where it never changes.
+  function paintExactWeather(now, zone) {
+    const box = $('wx-now');
+    box.hidden = zone == null;
+    if (zone == null) { box._key = null; return; }
+    if (box._key !== `${zone}|${gen}` || now >= box._until || now < box._from) {
+      const { current, next } = Exact.now(zone, now), card = (label, big, sub) => el('div', { class: 'wx-card' }, el('div', { class: 'card-label', text: label }), el('div', { class: 'wx-big' }, big), sub ? el('div', { class: 'sub', text: sub }) : null);
+      Object.assign(box, { _key: `${zone}|${gen}`, _from: current.start, _until: current.end, _left: el('span', { class: 'count' }) });
+      refill(box, next ? [
+        card('Now', weatherChip(current.weather), `since ${earthSecond(current.start, now)}`),
+        card('Changes in', box._left, `${earthSecond(current.end, now)} · ${vanaHM(current.end)} Vana'diel`),
+        card('Then', weatherChip(next.weather), `until ${earthSecond(next.end, now)}`),
+      ] : [card('Always', weatherChip(current.weather))]);
+    }
+    if (box._until < Infinity) setText(box._left, countdown(box._until - now));
+  }
+  // The changes after the present weather, oldest first.
+  function comingWeather(zone, now, count) {
+    const out = [];
+    for (let from = Exact.now(zone, now).current.end; out.length < count; from = out[out.length - 1].end) out.push(...Exact.periods(zone, from, from + V.WEEK));
+    return out.slice(0, count);
+  }
+  function renderComing(now, zone) {
+    liveRows($('wx-coming'), `${zone}|${settings.wxCount}|${gen}`, now, () => {
+      const list = comingWeather(zone, now, settings.wxCount);
+      return { expires: list[0].start, rows: list.map((p) => {
+        const inText = el('span', { class: 'count' }), c = V.clock(p.start);
+        const vana = () => [dayName(c.weekday), ` ${vanaHM(p.start)}`]; // under the time on phones, where the column doesn't fit
+        const tr = el('tr', {}, el('td', {}, weatherChip(p.weather)), el('td', {}, earthSecond(p.start, now), el('div', { class: 'sub show-sm' }, ...vana())), el('td', { class: 'hide-sm', text: earthSecond(p.end, now) }),
+          el('td', { class: 'hide-sm' }, ...vana()), el('td', { class: 'hide-sm', text: countdown(p.end - p.start) }), el('td', {}, inText));
+        return { tr, id: p.start, update(n) { setText(inText, countdown(p.start - n)); } };
+      }) };
+    });
+  }
+  // The number picked is how many changes to list where the times are known, and how many days elsewhere.
+  function paintWeatherCount() {
+    const what = V.hasExactWeather(settings.wxZone) ? 'changes' : 'days', count = $('wx-count');
+    count.setAttribute('aria-label', `How many ${what} to show`);
+    for (const o of count.options) setText(o, `${o.value} ${what}`);
   }
   function wireWeather() {
     $('zone-list').replaceChildren(...ZONES.map((z) => el('option', { value: z.name })));
@@ -904,25 +981,44 @@
     settings.starredZones = list.includes(id) ? list.filter((z) => z !== id) : [...list, id];
     persist();
   }
-  const weatherChips = (w) => [weatherChip(w.normal), ' ', weatherChip(w.common), ' ', weatherChip(w.rare)];
+  const chipList = (ids) => ids.flatMap((id, i) => (i ? [' ', weatherChip(id)] : [weatherChip(id)]));
+  const weatherChips = (w) => chipList([w.normal, w.common, w.rare]);
+  // A zone with exact times shows its weather now and the next one instead.
+  function starredExactRow(id, now) {
+    const { current, next } = Exact.now(id, now), left = el('span', { class: 'count' });
+    return { until: current.end, update: (n) => setText(left, countdown(current.end - n)), cells: [
+      el('td', { class: 'wx-line' }, el('span', { class: 'sub', text: 'now ' }), weatherChip(current.weather), el('span', { class: 'sub', text: ' for ' }), left),
+      el('td', { class: 'wx-line hide-sm' }, el('span', { class: 'sub', text: 'then ' }), weatherChip(next.weather), el('span', { class: 'sub', text: ` until ${earthSecond(next.end, now)}` })),
+    ] };
+  }
+  function starredDayRow(id, today) {
+    const label = (text) => (exactOn() ? el('span', { class: 'sub', text }) : null); // the columns have other names then
+    if (exactOn() && Exact.status(id) === 'constant') return { until: Infinity, cells: [el('td', { class: 'wx-line' }, label('always '), weatherChip(V.weatherOf(id, today).normal)), el('td', { class: 'hide-sm' })] };
+    return { until: V.dayStartOf(today + 1), cells: [
+      el('td', { class: 'wx-line' }, label('today '), ...weatherChips(V.weatherOf(id, today))),
+      el('td', { class: 'wx-line hide-sm' }, label('tomorrow '), ...weatherChips(V.weatherOf(id, today + 1))),
+    ] };
+  }
   function renderStarredZones(now) {
     const ids = settings.starredZones.filter((id) => ZONE_NAME.has(id)), box = $('zones-card');
     if (!ids.length && box.contains(document.activeElement)) focusOn(box.closest('.hero')); // the last one was just taken out
     box.hidden = !ids.length;
     if (!ids.length) return;
     const today = V.clock(now).dayNumber;
-    liveRows($('zones-body'), `${ids.join(',')}|${today}|${gen}`, now, () => ({
-      expires: V.dayStartOf(today + 1),
-      rows: ids.map((id) => ({ id, tr: el('tr', {},
+    $('zones-experimental').hidden = !ids.some(V.hasExactWeather);
+    setText($('zones-now-head'), exactOn() ? 'Weather' : 'Today: usual, common, rare');
+    setText($('zones-next-head'), exactOn() ? 'Next' : 'Tomorrow');
+    liveRows($('zones-body'), `${ids.join(',')}|${today}|${gen}`, now, () => {
+      const list = ids.map((id) => ({ id, ...(V.hasExactWeather(id) ? starredExactRow(id, now) : starredDayRow(id, today)) }));
+      return { expires: Math.min(...list.map((x) => x.until)), rows: list.map(({ id, cells, update }) => ({ id, update, tr: el('tr', {},
         el('td', { class: 'c-star' }, el('button', { class: 'icon-btn on', type: 'button', 'aria-pressed': 'true', 'aria-label': `Unstar ${ZONE_NAME.get(id)}`, title: 'Unstar', onclick: () => toggleZoneStar(id) }, '★')),
-        el('td', { class: 'wrap' }, el('button', { class: 'link-btn zone-link', type: 'button', onclick: () => openForecast(id) }, ZONE_NAME.get(id))),
-        el('td', { class: 'wx-line' }, ...weatherChips(V.weatherOf(id, today))),
-        el('td', { class: 'wx-line hide-sm' }, ...weatherChips(V.weatherOf(id, today + 1)))) })),
-    }));
+        el('td', { class: 'wrap' }, el('button', { class: 'link-btn zone-link', type: 'button', onclick: () => openForecast(id) }, ZONE_NAME.get(id))), ...cells) })) };
+    });
   }
 
   // ---- Weather finder ----
-  const FIND_WEATHERS = V.WEATHERS.map((_, id) => id).filter((id) => id > 0);
+  // Clear is only in retail's schedule; the table never names it.
+  const findWeathers = () => V.WEATHERS.map((_, id) => id).filter((id) => id > 0 || exactOn() || settings.wxFind.includes(0));
   const TIERS = ['Usual', 'Common', 'Rare'];
   function openForecast(zoneId) {
     showFull();
@@ -948,7 +1044,7 @@
     if (chip && !chip.classList.contains('pickable')) findFor([Number(chip.dataset.wx)]);
   });
   function buildFinderChips() {
-    refill($('wf-chips'), FIND_WEATHERS.map((id) => {
+    refill($('wf-chips'), findWeathers().map((id) => {
       const on = settings.wxFind.includes(id), chip = weatherChip(id);
       chip.classList.add('pickable');
       chip.classList.toggle('active', on);
@@ -975,20 +1071,60 @@
     const cell = (n) => el('td', {}, n ? `${n} days` : '-', n ? el('span', { class: 'sub', text: ` (${pct(n)}%)` }) : null);
     return { tr: el('tr', {}, zoneLinks(r.group), ...(r.group.fixed ? [el('td', { colspan: 3, text: 'every day, always' })] : r.counts.map(cell))) };
   }
+  // The same for a zone whose times are known: from when to when it really has the weather.
+  function finderExactRow(f, now) {
+    const tr = el('tr'), when = f.always ? null : spanCell(tr, f.start, f.end), always = () => el('span', { class: 'state always', text: 'Always' });
+    tr.append(zoneLinks(f.group), el('td', {}, weatherChip(f.weather)), el('td', { class: 'hide-sm' }, f.always ? always() : earthSecond(f.start, now)),
+      el('td', { class: 'hide-sm', text: f.always ? '-' : countdown(f.end - f.start) }), when ? when.td : el('td', {}, el('span', { class: 'state now', text: 'now' })));
+    if (when) when.td.append(el('div', { class: 'sub show-sm', text: `${f.start > now ? '' : 'since '}${earthSecond(f.start, now)}` }));
+    return { tr, id: `${f.weather}@${f.start}@${f.group.zones[0].id}`, update: when ? when.update : null };
+  }
+  function shareRow(r) {
+    const pct = r.share * 100;
+    return { tr: el('tr', {}, zoneLinks(r.group), ...(r.group.fixed ? [el('td', { colspan: 2, text: 'always' })]
+      : [el('td', { text: `${pct < 1 ? '<1' : Math.round(pct)}% of the time` }), el('td', { text: `${r.times} time${r.times === 1 ? '' : 's'}` })])) };
+  }
+  // What the finder says and which tables it shows: with exact times, those first, then the days that name the
+  // weather in the zones without them.
+  function paintFinder(ids) {
+    const on = exactOn();
+    $('wf-fog').hidden = on || !ids.includes(V.FOG);
+    $('wf-exact-wrap').hidden = $('wf-exact-head').hidden = $('wf-experimental').hidden = !on;
+    setText($('wf-hint'), on
+      ? "Click any weather on the page, or pick some here, to see which zones have it and when. Zones that always share their weather are listed together; click a zone for its forecast. For some zones the exact times aren't known yet: they have their own table, with the days whose forecast names the weather."
+      : "Click any weather on the page, or pick some here, to see which zones' forecasts name it and when. A day's usual weather is listed before its common one, and common before rare. Zones that always share their weather are listed together; click a zone for its forecast.");
+    setText($('wf-soon-head'), on ? 'Zones without exact times: days that name it' : 'Soonest chances');
+    setText($('wf-odds-head'), on ? 'Where it comes up most' : 'Where it is named most often');
+    setText($('wf-odds-hint'), on ? 'How much of the 2,160-day cycle each zone has it, and how many times it starts, for the zones with exact times.'
+      : 'Days of the 2,160-day cycle that name it as the usual, common or rare weather. To rank the zones, a usual day counts for about a half, a common day for about a third and a rare day for about a seventh. That is a way to sort them, not how often you will see it.');
+    const heads = on ? ['Zones', 'Share', 'In a cycle'] : ['Zones', 'Usual', 'Common', 'Rare'], row = $('wf-odds-cols');
+    if (row.children.length !== heads.length) row.replaceChildren(...heads.map((text) => el('th', { text })));
+  }
   const FINDER_SOON_ROWS = 30, FINDER_ODDS_ROWS = 15;
   function renderFinder(now) {
     const ids = settings.wxFind, key = `${ids.join(',')}|${settings.wxFindDays}|${gen}`;
-    $('wf-fog').hidden = !ids.includes(V.FOG);
+    const on = exactOn();
+    paintFinder(ids);
+    if (on) liveRows($('wf-exact'), key, now, () => {
+      if (!ids.length) return { rows: [emptyRow(5, 'Click a weather anywhere on the page, or pick one above.')] };
+      const found = V.findWeather(now, ids, settings.wxFindDays).filter((f) => f.exact || f.always), first = new Map();
+      for (const f of found) if (!first.has(f.group)) first.set(f.group, f); // each zone once, with the soonest; its forecast has the rest
+      const rows = [...first.values()].map((f) => finderExactRow(f, now));
+      const ends = found.filter((f) => !f.always).map((f) => f.end);
+      return { rows: rows.length ? rows : [emptyRow(5, `Not in the next ${settings.wxFindDays} Vana'diel days.`)], expires: Math.min(V.clock(now).dayStart + V.DAY, ...ends) };
+    });
     liveRows($('wf-soon'), key, now, () => {
       if (!ids.length) return { rows: [emptyRow(5, 'Click a weather anywhere on the page, or pick one above.')] };
-      const found = V.findWeather(now, ids, settings.wxFindDays);
+      const found = V.findWeather(now, ids, settings.wxFindDays).filter((f) => !on || !(f.exact || f.always));
       const rows = found.slice(0, FINDER_SOON_ROWS).map((f) => finderRow(f, now));
       if (found.length > FINDER_SOON_ROWS) rows.push(emptyRow(5, `${found.length - FINDER_SOON_ROWS} more later or less likely. Narrow the search or pick fewer weathers.`));
       const ends = found.filter((f) => !f.always).map((f) => f.end);
-      return { rows: rows.length ? rows : [emptyRow(5, `Not in the next ${settings.wxFindDays} Vana'diel days. The table below shows where it does happen.`)], expires: ends.length ? Math.min(...ends) : V.clock(now).dayStart + V.DAY };
+      return { rows: rows.length ? rows : [emptyRow(5, !on ? `Not in the next ${settings.wxFindDays} Vana'diel days. The table below shows where it does happen.`
+        : ids.includes(V.FOG) ? `Not named in the next ${settings.wxFindDays} Vana'diel days. A forecast never names Fog; it counts as Clouds.` : `Not named in the next ${settings.wxFindDays} Vana'diel days.`)], expires: ends.length ? Math.min(...ends) : V.clock(now).dayStart + V.DAY };
     });
     liveRows($('wf-odds'), key, now, () => {
       if (!ids.length) return { rows: [emptyRow(4, 'Pick a weather to rank the zones.')] };
+      if (on) { const list = V.weatherShare(ids); return { rows: list.length ? list.slice(0, FINDER_ODDS_ROWS).map(shareRow) : [emptyRow(3, 'No zone with exact times has this weather.')] }; }
       const odds = V.weatherOdds(ids);
       return { rows: odds.length ? odds.slice(0, FINDER_ODDS_ROWS).map(oddsRow) : [emptyRow(4, 'No zone in the data has this weather.')] };
     });
@@ -1014,14 +1150,30 @@
         onclick: () => { settings.magicElement = k; persist(); buildMagicElements(); } }, V.ELEMENTS[k]);
     }));
   }
+  // Where the times are known, the day's weathers that change this element's magic, each with its hours.
+  const magicSlots = (m) => {
+    const list = m.slots.filter((s) => s.effect);
+    return el('td', { class: 'wrap' }, list.length ? list.map((s) => el('span', { class: 'wx-line' }, weatherChip(s.id), ' ', fx(s.effect), el('span', { class: 'sub', text: ` ${vanaHM(s.start)}-${vanaHM(s.end)}` }))).flatMap((e) => [e, ' ']) : el('span', { class: 'muted', text: 'no effect' }));
+  };
   function magicRow(element, zoneId, d) {
     const tr = el('tr'), when = spanCell(tr, d.start, d.end), m = V.magicDay(element, zoneId, d.dayNumber);
     tr.append(el('td', {}, dayName(d.weekday)), el('td', { class: 'hide-sm', text: earthWhen(d.start, Date.now()) }), when.td, el('td', {}, fx(m.day)),
-      ...m.slots.map((s) => el('td', { class: 'wx-line' }, weatherChip(s.id), ' ', fx(s.effect))), el('td', { class: 'best' }, fx(m.best)));
+      ...(V.hasExactWeather(zoneId) ? [magicSlots(m)] : m.slots.map((s) => el('td', { class: 'wx-line' }, weatherChip(s.id), ' ', fx(s.effect)))), el('td', { class: 'best' }, fx(m.best)));
     return { tr, id: d.start, update: when.update };
+  }
+  // The day and the weather at this moment together.
+  function signedNow(element, zone, day, now) {
+    const n = Math.min(V.MAGIC_CAP, day + V.weatherEffect(element, Exact.now(zone, now).current.weather));
+    return n ? `${n > 0 ? '+' : ''}${n}%` : 'no change';
   }
   function renderMagic(now) {
     const element = settings.magicElement, zone = settings.magicZone, today = V.clock(now).dayNumber;
+    const exact = V.hasExactWeather(zone), head = $('magic-head');
+    $('magic-experimental').hidden = !exact;
+    if (head._exact !== exact) {
+      head._exact = exact;
+      head.replaceChildren(el('tr', {}, ["Vana'diel day", 'Starts-', 'In', 'Day', ...(exact ? ['Weather and its hours'] : ['Usual', 'Common', 'Rare']), 'Best'].map((h) => el('th', { text: h.replace(/-$/, ''), class: h.endsWith('-') ? 'hide-sm' : null }))));
+    }
     if (!ZONE_NAME.has(zone)) {
       setText($('magic-now'), '-'); setText($('magic-best'), '-');
       liveRows($('magic-body'), `none|${gen}`, now, () => ({ rows: [emptyRow(8, 'Pick a zone.')] }));
@@ -1029,19 +1181,29 @@
     }
     const m = V.magicDay(element, zone, today), signed = (n) => `${n > 0 ? '+' : ''}${n}%`;
     const range = m.best === m.worst ? (m.best ? signed(m.best) : 'no change') : `${signed(m.worst)} to ${signed(m.best)}`;
-    setText($('magic-now'), `${V.DAYS[V.mod(today, 8)].name}: ${m.day ? `${signed(m.day)} from the day` : 'no effect from the day'}; ${range} with today's weathers`);
+    setText($('magic-now'), `${V.DAYS[V.mod(today, 8)].name}: ${m.day ? `${signed(m.day)} from the day` : 'no effect from the day'}; ${range} with today's weathers${exact ? `, ${signedNow(element, zone, m.day, now)} now` : ''}`);
     const body = $('magic-body');
     liveRows(body, `${element}|${zone}|${today}|${gen}`, now, () => {
       const double = doubleWeatherOf(element), [best] = V.findWindows(now, { weekdays: [ELEMENT_DAY[element]], zone, weatherIds: [double] }, 1);
-      if (best) body._best = { ...best, text: `${V.WEATHERS[double]} is ${TIERS[V.weatherTier(V.weatherOf(zone, V.clock(best.start).dayNumber), [double])].toLowerCase()} that day` };
+      if (best && exact) body._best = { ...best, text: `${V.WEATHERS[double]} from ${vanaHM(best.start)} to ${vanaHM(best.end)} Vana'diel` };
+      else if (best) body._best = { ...best, text: `${V.WEATHERS[double]} is ${TIERS[V.weatherTier(V.weatherOf(zone, V.clock(best.start).dayNumber), [double])].toLowerCase()} that day` };
       else {
         // No +35% here. One 2,160-day weather cycle holds every weekday and weather pairing this zone
         // has (2,160 is a multiple of 8), so the best day in it is the best this zone can do.
-        let top = -Infinity, at = null;
-        for (let n = today; n < today + 2160; n++) { const b = V.magicDay(element, zone, n).best; if (b > top) { top = b; at = n; } }
-        body._best = { start: V.dayStartOf(at), end: V.dayStartOf(at + 1), label: top, text: `the best the forecast has here; no day has +35% in ${ZONE_NAME.get(zone)}` };
+        let top = -Infinity, start, end;
+        for (let n = today; n < today + 2160; n++) {
+          const d = V.magicDay(element, zone, n);
+          if (!exact) { if (d.best > top) { top = d.best; start = V.dayStartOf(n); end = V.dayStartOf(n + 1); } continue; }
+          // With exact times it is the part of the day that has it, not the day.
+          let open = false;
+          for (const s of d.slots) {
+            const sum = Math.min(V.MAGIC_CAP, d.day + s.effect);
+            if (s.end > now && sum > top) { top = sum; start = s.start; end = s.end; open = true; } else if (open && sum === top) end = s.end; else open = false;
+          }
+        }
+        body._best = { start, end, label: top, text: `${exact ? `${vanaHM(start)} to ${vanaHM(end)} Vana'diel, the best there is` : 'the best the forecast has'} here; no day has +35% in ${ZONE_NAME.get(zone)}` };
       }
-      return { expires: V.dayStartOf(today + 1), rows: V.nextDays(now, 16).map((d) => magicRow(element, zone, d)) };
+      return { expires: Math.min(V.dayStartOf(today + 1), body._best.end), rows: V.nextDays(now, 16).map((d) => magicRow(element, zone, d)) };
     });
     const b = body._best;
     $('magic-best-label').textContent = b.label == null ? 'Next +35%' : `Next ${signed(b.label)}`;
@@ -1087,7 +1249,8 @@
   }
   function plannerEvents(now, q) {
     const what = describeQuery(q), tag = tagOf(planKey(q));
-    return V.findWindows(now, q, 8).map((w) => ({ uid: `plan-${tag}-${w.start}`, start: w.start, end: w.end, summary: `FFXI: ${what}`, description: `${vanaSpan(w.start, w.end)}.` }));
+    return V.findWindows(now, q, 8).map((w) => ({ uid: `plan-${tag}-${w.start}`, start: w.start, end: w.end, summary: `FFXI: ${what}`,
+      description: `${vanaSpan(w.start, w.end)}.${w.weathers ? ` ${w.weathers.map((id) => V.WEATHERS[id]).join(', ')}. Experimental times.` : ''}` }));
   }
 
   // ---- Calendars ----
@@ -1198,6 +1361,12 @@
     }));
     $('cv-now').addEventListener('click', () => { convertAt = null; ['cv-earth', ...CV_FIELDS].forEach((f) => $(f).classList.remove('invalid')); });
   }
+  // The weather a zone has at a moment, with its hours. A moment that was typed stands for its whole Vana'diel minute,
+  // so the time a change is shown at has the weather after it.
+  function weatherAt(id, t) {
+    const { current } = Exact.now(id, convertAt == null ? t : t + V.MIN - 1);
+    return [weatherChip(current.weather), el('span', { class: 'sub', text: ` ${earthSecond(current.start, t)} to ${earthSecond(current.end, t)}, ${vanaHM(current.start)} to ${vanaHM(current.end)} Vana'diel` })];
+  }
   function renderConverter(now) {
     const t = convertAt ?? now, c = V.clock(t), m = V.moon(t);
     // A field being typed in is left alone.
@@ -1213,7 +1382,7 @@
         el('div', { class: 'cv-line' }, dayName(c.weekday), ` · C.E. ${ceDate(t)} ${pad(c.hour)}:${pad(c.minute)} · ${m.percent}% ${V.MOON_PHASES[m.phase]}`),
         el('div', { class: 'cv-line' }, `${earth(t, 'full')} local · ${earth(t, 'jst')} JST · `, out._rel),
         zones.length
-          ? el('div', { class: 'cv-zones' }, zones.map((id) => el('div', { class: 'cv-line' }, el('span', { class: 'muted', text: `${ZONE_NAME.get(id)} ` }), ...weatherChips(V.weatherOf(id, c.dayNumber)))))
+          ? el('div', { class: 'cv-zones' }, zones.map((id) => el('div', { class: 'cv-line' }, el('span', { class: 'muted', text: `${ZONE_NAME.get(id)} ` }), ...(V.hasExactWeather(id) ? weatherAt(id, t) : weatherChips(V.weatherOf(id, c.dayNumber))))))
           : el('p', { class: 'hint', text: 'Pick a zone in the Weather panel and press ☆ Star zone to see its weather for this day here too.' }),
       ]);
     }
@@ -1235,7 +1404,7 @@
     if (q.from != null) parts.push(`${pad(q.from)}:00-${pad(q.to ?? 24)}:00`);
     if (q.minPercent != null || q.maxPercent != null) parts.push(`moon ${q.minPercent ?? 0}-${q.maxPercent ?? 100}%`);
     if (hasWeather(q)) {
-      parts.push(`${q.weatherDouble ? 'double ' : ''}${q.weatherElements.map((e) => V.ELEMENTS[e]).join('/')} weather in ${ZONE_NAME.get(q.zone)}${q.weatherChance === 'usual' ? ' (usual)' : ''}`);
+      parts.push(`${q.weatherDouble ? 'double ' : ''}${q.weatherElements.map((e) => V.ELEMENTS[e]).join('/')} weather in ${ZONE_NAME.get(q.zone)}${q.weatherChance === 'usual' && !V.hasExactWeather(q.zone) ? ' (usual)' : ''}`);
     }
     return parts.join(', ') || 'any time';
   }
@@ -1258,7 +1427,7 @@
   }
   function applyHash(hash) {
     const p = new URLSearchParams((hash || '').replace(/^#/, ''));
-    const ints = (v, lo, hi) => (v || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= lo && n <= hi);
+    const ints = (v, lo, hi) => (v || '').split(',').filter(Boolean).map(Number).filter((n) => Number.isInteger(n) && n >= lo && n <= hi);
     const pair = (v, lo, hi) => { const m = /^(\d+)-(\d+)$/.exec(v || ''); return m && +m[1] >= lo && +m[1] <= hi && +m[2] >= lo && +m[2] <= hi ? [+m[1], +m[2]] : null; };
     if (p.has('plan')) {
       const hours = pair(p.get('hours'), 0, 24), pct = pair(p.get('pct'), 0, 100), zone = Number(p.get('zone'));
@@ -1276,7 +1445,7 @@
       return 'planner-panel';
     }
     if (p.has('find')) {
-      settings.wxFind = [...new Set(ints(p.get('w'), 1, V.WEATHERS.length - 1))].sort((a, b) => a - b);
+      settings.wxFind = [...new Set(ints(p.get('w'), 0, V.WEATHERS.length - 1))].sort((a, b) => a - b);
       if ([8, 16, 32, 64].includes(Number(p.get('days')))) settings.wxFindDays = Number(p.get('days'));
       persist();
       return 'finder-panel';
@@ -1398,24 +1567,29 @@
   }
   function plannerRow(w, now, q) {
     const tr = el('tr'), when = spanCell(tr, w.start, w.end), c = V.clock(w.start), m = V.moon(w.start);
-    const vanaHours = (w.end - w.start) / V.HOUR;
-    const weather = hasWeather(q) ? V.weatherOf(q.zone, c.dayNumber) : null;
-    tr.append(el('td', { text: earthWhen(w.start, now) }), el('td', { class: 'hide-sm', text: earthWhen(w.end, now) }),
+    const vanaHours = +((w.end - w.start) / V.HOUR).toFixed(1), when2 = w.weathers ? earthSecond : earthWhen;
+    // The weathers of the window itself where the times are known, else what the forecast names that day.
+    const weather = w.weathers || !hasWeather(q) ? null : V.weatherOf(q.zone, c.dayNumber), ids = w.weathers || (weather ? [weather.normal, weather.common, weather.rare] : []);
+    tr.append(el('td', { text: when2(w.start, now) }), el('td', { class: 'hide-sm', text: when2(w.end, now) }),
       el('td', { class: 'hide-sm' }, countdown(w.end - w.start), el('span', { class: 'sub', text: ` (${vanaHours}h Vana'diel)` })), when.td,
-      el('td', { class: 'wrap' }, dayName(c.weekday), ` ${pad(c.hour)}:00 · ${m.percent}% ${V.MOON_PHASES[m.phase]}`,
-        weather ? el('span', { class: 'wx-line' }, ' · ', weatherChip(weather.normal), ' ', weatherChip(weather.common), ' ', weatherChip(weather.rare)) : null));
+      el('td', { class: 'wrap' }, dayName(c.weekday), ` ${vanaHM(w.start)} · ${m.percent}% ${V.MOON_PHASES[m.phase]}`,
+        ids.length ? el('span', { class: 'wx-line' }, ' · ', chipList(ids)) : null));
     return { tr, id: w.start, update: when.update };
   }
   function renderPlanner(now) {
     const q = settings.planner, bellSpec = `planner:${planKey(q)}`, presets = $('planner-presets');
     if ($('pl-alarm').dataset.alarm !== bellSpec) { $('pl-alarm').dataset.alarm = bellSpec; paintBell($('pl-alarm')); }
-    const presetKey = `${bellSpec}|${JSON.stringify(settings.savedPlans)}`;
+    const presetKey = `${bellSpec}|${settings.server}|${JSON.stringify(settings.savedPlans)}`; // a search's name says "usual" only where that counts
     if (presets._key !== presetKey) { presets._key = presetKey; buildPlannerPresets(); }
+    // Usual or not means nothing where the times are known.
+    const exact = hasWeather(q) && V.hasExactWeather(q.zone);
+    $('pl-chance').hidden = exact;
+    $('pl-exact').hidden = !exact;
     liveRows($('pl-body'), `${JSON.stringify(q)}|${gen}`, now, () => {
       if (q.weatherElements.length && q.zone == null) return { rows: [emptyRow(5, 'Pick a zone for the weather condition.')] };
       if (isEmptyQuery(q)) return { rows: [emptyRow(5, 'Pick a day, a moon phase, an hour range, a moon percent or a zone\'s weather, or start from a preset.')] };
       const wins = V.findWindows(now, q, 8);
-      return { rows: wins.length ? wins.map((w) => plannerRow(w, now, q)) : [emptyRow(5, hasWeather(q) ? 'No day in the forecast has these conditions together.' : 'These conditions never line up.')], expires: wins.length ? wins[0].end : Infinity };
+      return { rows: wins.length ? wins.map((w) => plannerRow(w, now, q)) : [emptyRow(5, hasWeather(q) && !exact ? 'No day in the forecast has these conditions together.' : 'These conditions never line up.')], expires: wins.length ? wins[0].end : Infinity };
     });
   }
 
@@ -1451,14 +1625,15 @@
     ];
   }
   // Where it never rains or squalls, or the zone has no weather data, the best moon alone still counts.
-  function fishSpotRow(s, now) {
+  function fishSpotRow(s, now, nextRain) {
     const hasWeather = ZONE_NAME.has(s.zoneId);
-    let [w] = hasWeather ? V.findWindows(now, fishQuery(s.zoneId, true), 1) : [];
+    let w = hasWeather ? nextRain(s.zoneId) : undefined;
     const rain = !!w;
     if (!rain) [w] = V.findWindows(now, BEST_MOON, 1);
     const tr = el('tr'), when = spanCell(tr, w.start, w.end), c = V.clock(w.start);
     let detail;
-    if (rain) {
+    if (rain && w.weathers) detail = el('span', {}, dayName(c.weekday), ` ${earthSecond(w.start, now)} `, ...chipList(w.weathers));
+    else if (rain) {
       const wx = V.weatherOf(s.zoneId, c.dayNumber), tier = V.weatherTier(wx, WATER);
       detail = el('span', {}, dayName(c.weekday), ` ${earthWhen(w.start, now)} `, el('span', { class: `state ${TIERS[tier].toLowerCase()}`, text: TIERS[tier] }), ' ', weatherChip([wx.normal, wx.common, wx.rare][tier]));
     } else detail = el('span', {}, dayName(c.weekday), ` ${earthWhen(w.start, now)}`, el('div', { class: 'sub', text: hasWeather ? 'best moon only: no rain or squall here' : 'best moon only: no weather data' }));
@@ -1484,8 +1659,10 @@
     setText($('fish-hour'), now >= hours[0] ? `now (${vanaHM(hours[0])}), ends in ${countdown(hours[0] + V.HOUR - now)}` : `${vanaHM(hours[0])}, in ${countdown(hours[0] - now)}`);
     liveRows($('fish-spots'), `${settings.fishId}|${gen}`, now, () => {
       if (!f) return { rows: [emptyRow(6, 'Pick a fish to see where and when it bites best.')] };
+      // A zone is searched once, however many spots it has.
+      const found = new Map(), nextRain = (zone) => { if (!found.has(zone)) found.set(zone, V.findWindows(now, fishQuery(zone, true), 1)[0]); return found.get(zone); };
       // Spots that can have rain or a squall first, each group soonest first.
-      const rows = V.fishSpots(f.id).map((s) => fishSpotRow(s, now)).sort((a, b) => b.rain - a.rain || a.start - b.start);
+      const rows = V.fishSpots(f.id).map((s) => fishSpotRow(s, now, nextRain)).sort((a, b) => b.rain - a.rain || a.start - b.start);
       return { rows, expires: Math.min(...rows.map((r) => r.end)) };
     });
   }
@@ -1569,8 +1746,9 @@
     const needs = [hoursText(fog ? q.hours : nm.hours), moonText(q), nm.weekday == null ? '' : V.DAYS[nm.weekday].name].filter(Boolean).join(' · ');
     let next = el('span', { class: 'muted', text: 'never' });
     if (w) {
-      next = el('span', {}, dayName(c.weekday), ` ${earthWhen(w.start, now)}`);
-      if (nm.weather) {
+      next = el('span', {}, dayName(c.weekday), ` ${w.weathers ? earthSecond(w.start, now) : earthWhen(w.start, now)}`);
+      if (w.weathers) next.append(' ', ...chipList(w.weathers));
+      else if (nm.weather) {
         // The slot the weather takes that day; for the morning fog, the slot of the roll that turns to Fog.
         const wx = V.weatherOf(nm.zoneId, c.dayNumber), tier = V.weatherTier(wx, q.weatherIds);
         next.append(' ', el('span', { class: `state ${TIERS[tier].toLowerCase()}`, text: TIERS[tier] }), ' ', weatherChip(fog ? V.FOG : [wx.normal, wx.common, wx.rare][tier]));
@@ -1924,12 +2102,16 @@
     setText(refs.time, `${pad(c.hour)}:${pad(c.minute)}`);
     if (refs.weekday !== c.weekday) { refs.weekday = c.weekday; refs.day.replaceChildren(dayName(c.weekday)); }
     setText(refs.moon, `${m.percent}% ${V.MOON_PHASES[m.phase]}`);
-    // Starred routes, then starred zones with today's usual weather, four lines at most; with nothing
+    // Starred routes, then starred zones with their weather now, or today's usual one, four lines at most; with nothing
     // starred, the daily and weekly resets.
     const routes = settings.starred.map((id) => ROUTE[id]).filter(Boolean)
       .map((r) => { const s = V.routeStatus(r, now); return [`${short(r.from)} → ${short(r.to)}`, `${s.state === 'boarding' ? 'boarding · ' : ''}${countdown(s.departs - now)}`]; });
     const zones = settings.starredZones.filter((id) => ZONE_NAME.has(id))
-      .map((id) => [ZONE_NAME.get(id), V.WEATHERS[V.weatherOf(id, c.dayNumber).normal]]);
+      .map((id) => {
+        if (!V.hasExactWeather(id)) return [ZONE_NAME.get(id), V.WEATHERS[V.weatherOf(id, c.dayNumber).normal]];
+        const { current } = Exact.now(id, now);
+        return [ZONE_NAME.get(id), `${V.WEATHERS[current.weather]} ${countdown(current.end - now)}`];
+      });
     const starred = [...routes, ...zones].slice(0, 4);
     const items = starred.length ? starred
       : [['JP midnight', countdown(V.nextJpMidnight(now) - now)], ['Conquest tally', countdown(V.nextConquestTally(now) - now)]];
@@ -2081,6 +2263,7 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     safely('server rules', paintServer);
     safely('guild filter', buildGuildFilter);
     safely('timer kinds', buildTimerKinds);
+    safely('weather finder', buildFinderChips);
     safely('planner controls', buildPlannerPresets);
     put('lead-default', String(settings.lead));
     put('trip-transfer', String(settings.tripTransfer));
@@ -2175,6 +2358,15 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
   const PANELS = [['ships', renderRoutes], ['trips', renderTrips], ['guilds', renderGuilds], ['weather', renderWeather], ['weather finder', renderFinder],
     ['elemental magic', renderMagic], ['calendars', renderCalendar], ['converter', renderConverter], ['planner', renderPlanner], ['fishing', renderFishing],
     ['notorious monsters', renderNms], ['timers', renderTimers], ['alarm list', renderAlarms]];
+  // Retail's schedule takes a phone a few hundredths of a second for each of its 30 lists of weathers. They are worked
+  // out one at a time, so the page never stalls, and the panels that read many of them wait until all are there.
+  const MANY_ZONES = new Set(['weather finder', 'fishing', 'notorious monsters']);
+  let preparing = exactLoaded && !miniMode;
+  function prepareWeather(list = 0) {
+    let more = false;
+    safely('weather schedule', () => { more = Exact.prepare(list); });
+    if (more) setTimeout(prepareWeather, 0, list + 1); else preparing = false;
+  }
   function tick() {
     const now = Date.now();
     if (miniMode) { safely('mini clock', () => renderMini(now)); return; }
@@ -2185,7 +2377,7 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
       safely('starred zones', () => renderStarredZones(now));
       safely('news', () => refreshNews(now));
       if (settings.view === 'simple') safely('simple view', () => renderSimple(now));
-      else for (const [name, render] of PANELS) safely(name, () => render(now));
+      else for (const [name, render] of PANELS) if (!(preparing && exactOn() && MANY_ZONES.has(name))) safely(name, () => render(now));
     }
     if (mini) safely('mini clock', () => renderMini(now));
   }
@@ -2256,5 +2448,6 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
   }
   tick();
   startClock();
+  if (preparing) prepareWeather();
   if (!miniMode) requestAnimationFrame(frame);
 })();

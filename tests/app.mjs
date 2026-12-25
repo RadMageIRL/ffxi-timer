@@ -5,6 +5,7 @@
 //
 //   node tests/app.mjs            every block
 //   node tests/app.mjs dates      one block, after the isolation block
+import { createRequire } from 'node:module';
 import { launch, serve, sleep } from './browser.mjs';
 import { run, FIXTURE, fixtureStorage, harmless } from './smoke.mjs';
 
@@ -52,9 +53,11 @@ async function isolation() {
     await tab.close(); // it would be the tab that delivers alarms
     // The saved v0.8 data at a moment when its JP midnight alarm comes due while the smoke test looks at it.
     const jp = FIXTURE.alarms.find((a) => a.kind === 'jp'), day = 86400000, midnight = Math.ceil(Date.UTC(2026, 9, 24, 12) / day) * day - 9 * 3600000 + day;
+    // It comes due 2 seconds after the load starts, and a machine that needs longer than that to load the page never
+    // sees it. So it gets three tries.
     const smoke = Object.assign(await browser.tab(), { sent: browser.sent });
-    const results = await run(smoke, site, { fixtureClock: midnight - jp.lead * 60000 - 2000 });
-    const bad = results.filter((r) => !r[1]).map((r) => r[0]);
+    let bad = [];
+    for (let i = 0; i < 3 && !browser.sent.length; i++) bad = (await run(smoke, site, { fixtureClock: midnight - jp.lead * 60000 - 2000 })).filter((r) => !r[1]).map((r) => r[0]);
     ok('the smoke test fails when an alarm in its saved data tries to post', bad.includes('no request is made to Discord or any other site') && browser.refused().some((r) => /JP midnight/.test(r.body?.content)), { bad, sent: browser.sent });
   } finally { await browser.close(); }
 }
@@ -213,10 +216,10 @@ async function planner() {
     const r = await tab.run(`${set('pl-min', '-5')} ${set('pl-max', '250')} await sleep(400); const over = [$('pl-min').value, $('pl-max').value, settings().planner.minPercent, settings().planner.maxPercent].join();
       ${set('pl-min', '42.6')} ${set('pl-max', '')} await sleep(400); const odd = [$('pl-min').value, $('pl-max').value, settings().planner.minPercent, settings().planner.maxPercent].join(); return { over, odd }`);
     ok('the moon percent boxes show the numbers the search uses', r.over === '0,100,0,100' && r.odd === '43,,43,', r);
-    const weather = await tab.run(`$('pl-clear').click(); ${set('pl-zone', 'x')} location.hash = '#plan&zone=103&wx=ice&double=1'; await sleep(600); const forecast = $('pl-body').textContent; location.hash = '#plan&moon=0&pct=50-60'; await sleep(600); return { forecast, moon: $('pl-body').textContent }`);
+    const weather = await tab.run(`document.querySelector('[data-server="lsb"]').click(); $('pl-clear').click(); ${set('pl-zone', 'x')} location.hash = '#plan&zone=103&wx=ice&double=1'; await sleep(600); const forecast = $('pl-body').textContent; location.hash = '#plan&moon=0&pct=50-60'; await sleep(600); return { forecast, moon: $('pl-body').textContent }`);
     ok('a search that finds nothing says so about the forecast when it has a weather in it', weather.forecast === 'No day in the forecast has these conditions together.' && weather.moon === 'These conditions never line up.', weather);
-    const notes = await tab.run(`const o = {}; for (const s of ['retail', 'horizon', 'lsb']) { document.querySelector('[data-server="' + s + '"]').click(); await sleep(100); o[s] = $('wx-server-note').hidden ? '' : $('wx-server-note').textContent; } return o`);
-    ok('the forecast has a note for each server', /^On retail/.test(notes.retail) && /^LandSandBoat servers/.test(notes.horizon) && notes.lsb === notes.horizon, notes);
+    const notes = await tab.run(`const o = {}; for (const s of ['retail', 'horizon', 'lsb']) { document.querySelector('[data-server="' + s + '"]').click(); await sleep(500); o[s] = $('wx-server-note').hidden ? '' : $('wx-server-note').textContent; } return o`);
+    ok('the forecast has a note for each server', /^Retail's weather follows a schedule/.test(notes.retail) && /haven't been timed/.test(notes.retail) && /^LandSandBoat servers/.test(notes.horizon) && notes.lsb === notes.horizon, notes);
   });
 }
 
@@ -677,7 +680,161 @@ async function tabs() {
   }, { before: noLocks + noDatabase });
 }
 
-const BLOCKS = { dates, planner, focus, storage, alarms, tabs };
+// ---- Weather ----
+// Retail's exact times on the page, against the schedule worked out here. That the schedule itself is right is
+// what tests/retail-weather.mjs is for.
+const require = createRequire(import.meta.url), Exact = require('../retail-weather.js'), Vana = require('../vana.js');
+Exact.useData(require('../retail-weather-data.js'));
+const JUGNER = 104, THUNDER = 14;
+const SAVED = { wxZone: JUGNER, magicZone: JUGNER, magicElement: 'lightning', wxFind: [THUNDER], starredZones: [JUGNER, 82, 202], server: 'retail', hour12: false,
+  planner: { weekdays: [], phases: [], from: null, to: null, minPercent: null, maxPercent: null, zone: JUGNER, weatherElements: ['lightning'], weatherDouble: false, weatherChance: 'any' } };
+// What the page says, read the way a player sees it: nothing from a part that is hidden.
+const SEE = `const shown = (e) => !!e && e.getClientRects().length > 0, text = (e) => (shown(e) ? e.innerText.replace(/\\s+/g, ' ').trim() : ''), all = (sel) => [...document.querySelectorAll(sel)].filter(shown).map((e) => text(e));
+  const time = (ms) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: false }).format(ms);
+  const secs = (t) => t.split(':').reduce((a, x) => a * 60 + Number(x), 0), server = async (id) => { document.querySelector('[data-server="' + id + '"]').click(); await sleep(900); };
+  const labels = () => [...document.querySelectorAll('.experimental')].filter(shown).map((e) => e.id).sort().join();
+  const ready = async () => { for (let i = 0; i < 100 && !$('nm-body').querySelector('.nm-name'); i++) await sleep(100); };`;
+const LABELS = 'fishing-experimental,magic-experimental,nm-experimental,pl-exact,wf-experimental,wx-experimental,zones-experimental';
+async function weather() {
+  const block = (fn, more = {}) => withPage(async (tab, rest) => fn((body) => tab.run(DONE + SEE + body), tab, rest), { store: { ffxi_timer_settings: { ...SAVED, ...more.settings } }, ...more });
+  const PANELS = `({ weather: text($('weather-panel')), finder: text($('finder-panel')), planner: text($('pl-body')), magic: text($('magic-panel')), stars: text($('zones-card')), nm: text($('nm-body')), fish: text($('fishing-panel')) })`;
+
+  await block(async (go) => {
+    // One moment, and what every panel has to say about it.
+    const at = await go(`await ready(); return Date.now()`), { current, next } = Exact.now(JUGNER, at), coming = [];
+    for (let t = next.start; coming.length < 8; t = coming[coming.length - 1].end) coming.push(Exact.now(JUGNER, t).current);
+    const name = (p) => Vana.WEATHERS[p.weather];
+    let r = await go(`return { cards: all('#wx-now .wx-card'), rows: rows('wx-coming').map((r) => [...r.cells].map(text)), want: ${JSON.stringify(coming)}.map((p) => [time(p.start), time(p.end)]), since: time(${current.start}), until: time(${current.end}), then: time(${next.end}), left: (${current.end} - Date.now()) / 1000, days: $('wx-days').open, labels: labels() }`);
+    ok('the Weather panel shows the weather now, when it changes and what comes then', r.cards.length === 3 && r.cards[0].includes(name(current)) && r.cards[0].includes(r.since) && r.cards[1].includes(r.until) && r.cards[2].includes(name(next)) && r.cards[2].includes(r.then), r);
+    ok('its countdown runs to the change', Math.abs(Number(r.cards[1].split(' ')[2].split(':').reduce((a, x) => a * 60 + Number(x), 0)) - r.left) < 2.5, r);
+    ok('the eight changes after it have the right weather, start and end, to the second', r.rows.length === 8 && r.rows.every((c, i) => c[0] === name(coming[i]) && c[1] === r.want[i][0] && c[2] === r.want[i][1]), r);
+    ok('the daily forecast is folded away under them', r.days === false, r);
+    ok('every part of the page that uses these times is labeled Experimental', r.labels === LABELS, r.labels);
+
+    const thunder = Exact.periods(JUGNER, at, at + 5 * Vana.DAY).find((p) => p.weather === THUNDER && p.end > at + 5000);
+    r = await go(`const f = rows('wf-exact').find((x) => x.innerText.includes('Jugner Forest')); return { want: [time(${thunder.start}), time(${thunder.end})], finder: [...f.cells].map(text), planner: [...rows('pl-body')[0].cells].map(text), star: text(rows('zones-body')[0]), magic: text(rows('magic-body').find((x) => x.classList.contains('live')) || rows('magic-body')[0]) }`);
+    ok('the finder and the planner have the same time for the next Thunder there', r.finder[2] === r.want[0] && r.planner[0].endsWith(r.want[0]) && r.planner[1].endsWith(r.want[1]), r);
+    ok('the starred zone says the same weather as the panel', r.star.includes(`now ${name(current)} for`) && r.star.includes(`then ${name(next)} until`), r);
+    const day = Vana.clock(at).dayNumber, hm = (t) => { const c = Vana.clock(t); return `${String(c.hour).padStart(2, '0')}:${String(c.minute).padStart(2, '0')}`; };
+    const slots = Vana.useWeatherData(require('../weather-data.js')) || Exact.periods(JUGNER, Vana.dayStartOf(day), Vana.dayStartOf(day + 1)).filter((p) => p.weather === THUNDER).map((p) => hm(Math.max(p.start, Vana.dayStartOf(day))));
+    ok("elemental magic has today's Thunder at the same Vana'diel times", slots.length > 0 && slots.every((s) => r.magic.includes(s)), { slots, magic: r.magic });
+
+    // A change goes by.
+    r = await go(`await skip(${current.end} - 3000); const before = all('#wx-now .wx-card')[0]; await skip(${current.end} + 300); const after = all('#wx-now .wx-card'); return { before, after, first: text(rows('wx-coming')[0]), star: text(rows('zones-body')[0]) }`);
+    ok('when it changes, the cards, the list and the starred zone all move on', r.before.includes(name(current)) && r.after[0].includes(name(next)) && r.first.startsWith(name(coming[1])) && r.star.includes(`now ${name(next)}`), r);
+    // The computer's clock is set back.
+    r = await go(`await skip(${current.start} + 2000); return { cards: all('#wx-now .wx-card'), star: text(rows('zones-body')[0]), first: [...rows('wx-coming')[0].cells].map(text), want: time(${next.start}) }`);
+    ok('after the clock is set back the cards, the list and the starred zone are right again', r.cards[0].includes(name(current)) && /^changes in \d/i.test(r.cards[1]) && !/-\d/.test(r.cards[1].split('·')[0]) && r.first[0] === name(next) && r.first[1] === r.want && r.star.includes(`now ${name(current)} for`), r);
+  });
+
+  // Zones without exact times, and one that never changes.
+  await block(async (go) => {
+    let r = await go(`await ready(); return { note: text($('wx-server-note')), exact: shown($('wx-exact')) || shown($('wx-now')), days: rows('wx-body').length, open: $('wx-days').open, label: shown($('wx-experimental')), count: $('wx-count').selectedOptions[0].textContent, stars: rows('zones-body').map(text) }`);
+    ok('a zone whose times are not known says so and has the daily forecast only', /^The exact times aren't known for this zone yet/.test(r.note) && !r.exact && r.days === 8 && r.open && !r.label && r.count === '8 days', r);
+    ok('starred, it shows today and tomorrow beside the zones with times', /today .* tomorrow/.test(r.stars[1]) && /^★ Jugner Forest now /.test(r.stars[0]) && /always Thunderstorms$/.test(r.stars[2]), r.stars);
+    r = await go(`location.hash = '#weather&zone=202'; await sleep(700); return { note: text($('wx-server-note')), cards: all('#wx-now .wx-card'), exact: shown($('wx-exact')) }`);
+    ok('a zone that never changes says that, without a countdown', r.note === 'The weather here never changes.' && r.cards.length === 1 && /^Always /i.test(r.cards[0]) && !r.exact, r);
+    r = await go(`location.hash = '#find&w=14'; await sleep(900); return { exact: rows('wf-exact').map((x) => x.cells[0].innerText), days: rows('wf-soon').map((x) => x.cells[0].innerText) }`);
+    const zones = (list) => new Set(list.flatMap((t) => t.split(',').map((x) => x.trim())).filter(Boolean)), a = zones(r.exact), d = zones(r.days);
+    ok('the finder keeps zones with times and zones without them in tables of their own', a.has('Jugner Forest') && d.has('Jugner Forest [S]') && ![...a].some((z) => d.has(z)), r);
+    r = await go(`location.hash = '#find&w=0'; await sleep(900); return { on: document.querySelector('#wf-chips [aria-pressed="true"]')?.textContent, rows: rows('wf-exact').length }`);
+    ok('Clear can be searched for on Retail', r.on === 'Clear' && r.rows > 5, r);
+  }, { settings: { wxZone: 82 } });
+
+  // The three servers, one after another on the same page.
+  await block(async (go) => {
+    const r = await go(`await ready(); const seen = {}; const was = Date.now; const fixed = Date.now(); Date.now = () => fixed; await sleep(600);
+      for (const s of ['retail', 'horizon', 'lsb', 'retail']) { await server(s); await sleep(1800); const k = seen[s] ? s + '2' : s, panels = ${PANELS}; seen[k] = { ...panels, plain: Object.values(panels).map((t) => t.replace(/ ?experimental/gi, '')), labels: labels(), chance: shown($('pl-chance')), exact: ['wx-now', 'wx-exact', 'wf-exact-wrap'].filter((id) => shown($(id))).join(), now: / now \\w+ for \\d/.test(text($('zones-card'))) }; } return seen`);
+    ok('with HorizonXI or LSB picked nothing on the page is exact or labeled so', ['horizon', 'lsb'].every((s) => r[s].labels === '' && r[s].exact === '' && r[s].chance && !r[s].now && !/Experimental/i.test(JSON.stringify(r[s]))), { h: [r.horizon.labels, r.horizon.exact, r.horizon.chance, r.horizon.now], l: [r.lsb.labels, r.lsb.exact] });
+    ok('HorizonXI and LSB show the same weather', ['weather', 'finder', 'planner', 'stars'].every((k) => r.horizon[k] === r.lsb[k]), { h: r.horizon.weather.slice(0, 300), l: r.lsb.weather.slice(0, 300) });
+    ok('back on Retail every panel says what it said before', Object.keys(r.retail).every((k) => JSON.stringify(r.retail[k]) === JSON.stringify(r.retail2[k])), Object.keys(r.retail).filter((k) => r.retail[k] !== r.retail2[k]));
+    ok('every panel that uses weather differs between Retail and LSB', r.retail.plain.length === 7 && r.retail.plain.every((t, i) => t !== r.lsb.plain[i]), r.retail.plain.map((t, i) => t !== r.lsb.plain[i]));
+  });
+
+  // A server picked in one tab: the other one's forecast goes with it, both ways.
+  await block(async (go, tab, { open }) => {
+    const second = await open(), look = () => second.run(DONE + SEE + `return labels() + '|' + (shown($('wx-exact')) ? rows('wx-coming').length : 0) + '|' + text($('wx-server-note')).slice(0, 12)`);
+    const retail = await until(look, (x) => x.startsWith(LABELS)), lsb = (await go(`await ready(); await server('lsb')`), await until(look, (x) => x.startsWith('|'))), back = (await go(`await server('retail')`), await until(look, (x) => x.startsWith(LABELS)));
+    ok('a server picked in another tab brings its own weather along', retail === `${LABELS}|8|Retail's wea` && lsb === '|0|LandSandBoat' && back === retail, { retail, lsb, back });
+  });
+
+  // The new data file or program is missing: the page goes on with the daily table and says so.
+  for (const lost of ['RetailWeatherData', 'RetailWeather']) {
+    await block(async (go) => {
+      const r = await go(`await ready(); return { note: text($('wx-server-note')), days: rows('wx-body').length, labels: labels(), finder: rows('wf-soon').length, planner: rows('pl-body').length, nm: rows('nm-body').length, stars: rows('zones-body').length }`);
+      ok(`without ${lost} the page has the daily forecast everywhere and says the times are missing`, /^The exact times didn't load/.test(r.note) && r.days === 8 && r.labels === '' && r.finder > 5 && r.planner === 8 && r.nm > 30 && r.stars === 3, r);
+    }, { before: `Object.defineProperty(window, '${lost}', { get() { return undefined; }, set() {}, configurable: false });` });
+  }
+
+  // Alarms for a weather.
+  const plan = { kind: 'planner', ref: SAVED.planner, lead: 3, on: true, discord: false };
+  const next = Exact.periods(JUGNER, START, START + 20 * Vana.DAY).filter((p) => p.weather === THUNDER && p.start > START + 10 * MIN);
+  await block(async (go) => {
+    let r = await go(`await goto(${next[0].start} - 3 * ${MIN} - 6000, 700); const early = fired().length; await goto(${next[0].start} - 3 * ${MIN} + 200); return { early, late: __notes[0]?.at - (${next[0].start} - 3 * ${MIN}), n: __notes.length, body: __notes[0]?.body }`);
+    ok('a planner alarm for a weather rings before the moment it starts, once', r.early === 0 && r.n === 1 && r.late >= 0 && r.late < 1500, r);
+    r = await go(`await goto(${next[1].start} - 3 * ${MIN} + 200); return { n: __notes.length, late: __notes[1]?.at - (${next[1].start} - 3 * ${MIN}) }`);
+    ok('and again for the next time', r.n === 2 && r.late >= 0 && r.late < 1500, r);
+    // Another server: the alarm follows its forecast, whole days, and nothing rings for the switch itself.
+    r = await go(`const q = settings().planner; await server('lsb'); const n = __notes.length, soon = [...rows('alarms')[0].cells].map(text), day = Vana.findWindows(Date.now(), q, 3).find((w) => w.start > Date.now() + 3 * ${MIN}); await goto(day.start - 3 * ${MIN} + 200); return { n, soon, whole: Vana.clock(day.start).hour + ':' + Vana.clock(day.start).minute, rang: __notes.length, late: __notes[__notes.length - 1].at - (day.start - 3 * ${MIN}) }`);
+    ok('after a switch to LSB it rings for the start of a day that names the weather, and not for the switch', r.n === 2 && r.whole === '0:0' && r.rang === 3 && r.late >= 0 && r.late < 1500, r);
+    r = await go(`await server('retail'); const n = __notes.length, now = Date.now(); return { n, now }`);
+    const after = Exact.periods(JUGNER, r.now, r.now + 20 * Vana.DAY).find((p) => p.weather === THUNDER && p.start > r.now + 4 * MIN), m = await go(`await skip(${after.start} - 3 * ${MIN} - 8000); const n = __notes.length; await goto(${after.start} - 3 * ${MIN} + 200); return { n, rang: __notes.length, late: __notes[__notes.length - 1].at - (${after.start} - 3 * ${MIN}) }`);
+    ok('back on Retail it rings for the exact start again', r.n === 3 && m.rang === m.n + 1 && m.late >= 0 && m.late < 1500, { r, m });
+  }, { store: { ffxi_timer_settings: SAVED, ffxi_timer_alarms: [plan] } });
+
+  // A weather that comes back sooner than the warning is long: both times ring, each once.
+  const starts = Exact.periods(JUGNER, START, START + 40 * Vana.DAY).filter((p) => p.weather === THUNDER && p.start > START + 11 * MIN).map((p) => p.start), i = starts.findIndex((t, n) => n > 0 && t - starts[n - 1] < 9 * MIN && t - starts[n - 1] > 2 * MIN);
+  await block(async (go) => {
+    const r = await go(`await skip(${starts[i - 1]} - 10 * ${MIN} - 30000); await sleep(9000); /* catching up takes a moment for each start skipped */ __notes.length = 0; await goto(${starts[i - 1]} - 10 * ${MIN} + 200); const one = __notes.length; await goto(${starts[i]} - 10 * ${MIN} + 200); const two = __notes.length; await skip(${starts[i]} - 60000); return { one, two, end: __notes.length, late: __notes[1]?.at - (${starts[i]} - 10 * ${MIN}) }`);
+    ok('two starts closer together than the warning both ring', i > 0 && r.one === 1 && r.two === 2 && r.late >= 0 && r.late < 1500, { i, gap: (starts[i] - starts[i - 1]) / MIN, r });
+  }, { store: { ffxi_timer_settings: SAVED, ffxi_timer_alarms: [{ ...plan, lead: 10 }] } });
+
+  // Times far away have a date, the best of a day is over when its weather is, and the converter agrees with the times shown.
+  await block(async (go) => {
+    Vana.useForecast(Exact);
+    const far = Vana.findWindows(START, { weekdays: [5], phases: [0], zone: JUGNER, weatherElements: ['lightning'] }, 8).map((w) => w.start);
+    Vana.useForecast(null);
+    let r = await go(`await ready(); return { rows: rows('pl-body').map((x) => text(x.cells[0])), want: ${JSON.stringify(far)}.map((t) => String(new Date(t).getDate())) }`);
+    ok('a window more than six days away has its date', far[2] - START > 6 * 24 * HOUR && r.rows.length === 8 && r.rows.slice(2).every((t, n) => /[A-Z][a-z]{2} \d|\d \w/.test(t) && t.includes(r.want[n + 2])), r);
+    // Lightningday with its last Thunder over: the best is the next one, not that day.
+    const list = Exact.periods(JUGNER, START, START + 30 * Vana.DAY), day = (() => { for (let d = Vana.clock(START).dayNumber + 1; ; d++) { if (Vana.mod(d, 8) !== 5) continue; const end = Vana.dayStartOf(d + 1), last = list.filter((p) => p.weather === THUNDER && p.start < end && p.end > Vana.dayStartOf(d)).pop(); if (last && end - last.end > 3 * MIN) return { over: last.end }; } })();
+    r = await go(`await skip(${day.over} + 30000); await sleep(800); return text($('magic-best'))`);
+    ok('elemental magic does not call a bonus running after its weather ended', !/ now, /.test(r) && / in \d/.test(r), r);
+    const change = Exact.now(JUGNER, START).next, c = Vana.clock(change.start);
+    r = await go(`const ids = ['cv-year', 'cv-month', 'cv-date', 'cv-hour', 'cv-minute']; [${c.year}, ${c.month}, ${c.date}, ${c.hour}, ${c.minute}].forEach((v, i) => { $(ids[i]).value = String(v); }); $(ids[4]).dispatchEvent(new Event('change', { bubbles: true })); await sleep(600); return { out: text($('cv-out')) }`);
+    ok("the converter has the new weather at the Vana'diel time a change is shown at", r.out.includes(`Jugner Forest ${Vana.WEATHERS[change.weather]}`), r);
+    // A saved search says "usual" where that counts.
+    r = await go(`const names = () => [...document.querySelectorAll('.saved-plan .chip')].map((x) => x.title).join(); const a = names(); await server('horizon'); const b = names(); await server('retail'); return [a, b, names()]`);
+    ok("a saved search's name follows the server", !/usual/.test(r[0]) && /\(usual\)/.test(r[1]) && r[2] === r[0], r);
+  }, { settings: { planner: { ...SAVED.planner, weekdays: [5], phases: [0] }, savedPlans: [{ ...SAVED.planner, weatherChance: 'usual' }] } });
+
+  // The time zone of the device: the same moment, with that zone's hour.
+  await block(async (go, tab) => {
+    const seen = [];
+    for (const zone of ['Asia/Tokyo', 'America/Chicago', 'Australia/Lord_Howe']) {
+      await tab.send('Emulation.setTimezoneOverride', { timezoneId: zone });
+      await tab.reload(900);
+      const r = await go(`return { now: Date.now(), change: text(rows('wx-coming')[0].cells[1]), offset: new Date().getTimezoneOffset() }`), want = Exact.now(JUGNER, r.now).next.start;
+      seen.push({ zone, offset: r.offset, change: r.change, want: new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: zone }).format(want) });
+    }
+    ok('in another time zone the changes have the same moment and its local time', new Set(seen.map((s) => s.offset)).size === 3 && seen.every((s) => s.change.replace(/^24/, '00').padStart(8, '0') === s.want), seen);
+  });
+
+  // Phones: nothing makes the page wider, and the list of changes fits without scrolling sideways.
+  await block(async (go, tab) => {
+    const bad = [];
+    for (const width of [320, 390, 768]) {
+      await tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: true });
+      for (const s of ['retail', 'lsb']) {
+        const r = await go(`await server('${s}'); return { page: document.documentElement.scrollWidth - innerWidth, list: ['wx-coming', 'wf-exact', 'zones-body'].map((id) => { const w = $(id).closest('.table-wrap'); return w && shown(w) ? w.scrollWidth - w.clientWidth : 0; }) }`);
+        if (r.page > 0 || (s === 'retail' && width >= 360 && r.list.some((x) => x > 0))) bad.push({ width, s, r });
+      }
+    }
+    ok('on phone widths the page is no wider than the screen, and the new lists fit', !bad.length, bad);
+  });
+}
+
+const BLOCKS = { dates, planner, focus, storage, weather, alarms, tabs };
 
 await isolation();
 if (failed) console.log('A guard did not hold, so nothing else was run.');

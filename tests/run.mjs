@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import retailWeather from './retail-weather.mjs';
 
 const V = createRequire(import.meta.url)('../vana.js');
 let passed = 0, failed = 0;
@@ -799,8 +800,8 @@ test('saved searches keep the good ones, drop ones left with no condition, and d
   assertStable(r);
 });
 test('lists of routes, zones and weathers keep known ids once each, in their order', () => {
-  const r = checkS({ starred: ['jeuno-kazham', 'nowhere', 'jeuno-kazham', 3, 'bastok-jeuno'], starredZones: [126, '126', 103, 126, 1e9], wxFind: [9, 0, 20, 11, 9, 1.5] });
-  assert.deepEqual([r.value.starred, r.value.starredZones, r.value.wxFind], [['jeuno-kazham', 'bastok-jeuno'], [126, 103], [9, 11]]);
+  const r = checkS({ starred: ['jeuno-kazham', 'nowhere', 'jeuno-kazham', 3, 'bastok-jeuno'], starredZones: [126, '126', 103, 126, 1e9], wxFind: [9, -1, 20, 11, 9, 1.5, 0] });
+  assert.deepEqual([r.value.starred, r.value.starredZones, r.value.wxFind], [['jeuno-kazham', 'bastok-jeuno'], [126, 103], [9, 11, 0]]);
 });
 test('every alarm field is repaired where it can be, and an alarm is dropped only when it points at nothing', () => {
   const settings = checkS({ timers: [timer()], lead: 5 }).value;
@@ -1093,7 +1094,7 @@ test(`the page, the About dialog and the README all say v${VERSION}, the newest 
 });
 test('every script and the stylesheet exist and carry the version in their address, so a new release is fetched fresh', () => {
   const assets = [...html.matchAll(/<(?:script src|link rel="stylesheet" href)="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(assets.length, 9);
+  assert.equal(assets.length, 11);
   for (const a of assets) {
     assert.ok(a.endsWith(`?v=${VERSION}`), a);
     assert.ok(existsSync(new URL(`../${a.split('?')[0]}`, import.meta.url)), a);
@@ -1137,6 +1138,9 @@ test('the HorizonXI note on Dynamis gives both limits', () => {
 test('the page and the README do not promise hourly news', () => {
   for (const f of ['app.js', 'index.html', 'README.md']) assert.doesNotMatch(repoFile(f), /(checks|checked|new ones|refreshes it) every hour/, f);
 });
+
+// ---- Retail's weather schedule ----
+retailWeather(test);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

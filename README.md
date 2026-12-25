@@ -1,4 +1,4 @@
-# ffxi-timer v1.0.3
+# ffxi-timer v1.1.0
 
 A Vana'diel clock and schedule board for Final Fantasy XI: the time, the moon, every airship and ferry, guild and shop hours, RSE, weather and where to find it, a planner for lining conditions up, and alarms. It follows in the footsteps of Pyogenes' [FFXI Time Information](https://www.pyogenes.com/ffxi/timer/v2.html) page, rebuilt with current schedule data.
 
@@ -36,14 +36,17 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 
 **Weather**
 - A forecast for 218 zones: for each Vana'diel day, the usual, common and rare weather, with double weather in bold
-- The forecast uses a 2,160-day weather table for each zone, with the same weathers the game's forecast NPCs named each time I compared them. A named weather is likely that day, not certain, and other weather can come up too. On retail, an elemental weather comes up on about 9 in 10 of the days that name it, going by LandSandBoat's December 2026 weather schedule, which matches 99.99% of the retail weather changes I compared it with; in those changes, about 4 in 10 elemental weathers started on a day that doesn't name them
+- A named weather is likely that day, not certain, and other weather can come up too
+- **Retail weather times (experimental):** with Retail picked, 149 of the zones also show the weather now, when it changes, and what comes next, to the second. 28 zones never change, and the other 41 have only the daily forecast. [How far to trust these times](#retail-weather-times) is below
+- With HorizonXI or LSB picked, the forecast is a 2,160-day table for each zone, from LandSandBoat before its December 2026 weather update. Retail's own forecast differs from that table in 58 zones, and Throne Room [S] isn't always Darkness there, so with Retail picked those zones follow retail's
 - LandSandBoat servers from before its December 2026 weather update turn Clear, Sunshine and Clouds into Fog from 02:00 to 07:00 outside cities; the forecast says so for each zone it applies to
-- Press **Star zone** in the Weather panel to keep a zone's weather for today and tomorrow at the top of the page, in the converter and in the mini clock
+- Press **Star zone** in the Weather panel to keep a zone's weather at the top of the page, in the converter and in the mini clock
 
 **Weather finder**
-- Click any weather anywhere on the page, or pick several, to see which zones' forecasts name it and when
-- Soonest chances first: zones where it is always on (the cloisters, Dynamis, Temenos), then days where it is the usual weather, then common, then rare, with runs of days merged
-- Where it is named most often: zones ranked by how many days of the 2,160-day cycle name it, usual days counting most, with each zone a link to its forecast
+- Click any weather anywhere on the page, or pick several, to see which zones have it and when
+- With Retail picked, zones with exact times come first, each with the next time it starts there and how long it lasts; the other zones have a table of the days that name it
+- With HorizonXI or LSB picked, soonest chances first: zones where it is always on (the cloisters, Dynamis, Temenos), then days where it is the usual weather, then common, then rare, with runs of days merged
+- Where it is most common, with each zone a link to its forecast: with HorizonXI or LSB picked, zones ranked by how many days of the 2,160-day cycle name it, usual days counting most; with Retail picked, the zones with exact times ranked by how much of the cycle they have it
 
 **Calendars and RSE**
 - Day, moon and RSE calendars, filterable by weekday, phase or race
@@ -57,12 +60,14 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 **Planner**
 - Pick weekdays, an hour range, moon phases or a moon percent, and a zone's weather; it lists when they next line up in Earth time
 - Weekdays, the moon and the weather table all repeat within 15,120 Vana'diel days and the planner searches all of them, so for weekdays, hours and the moon "never" means never; with a weather condition it means no day's forecast names that weather, which can still come up
+- With Retail picked, a weather condition in a zone with exact times is met only while the zone has that weather, so the windows start and end to the second
 - **Save** keeps a search beside the presets, and each saved search can have its own alarm
 - **Add to calendar** downloads the next eight windows as an .ics file
 - **Copy link** shares a planner search, a zone's forecast or a weather finder search as a URL
 
 **Elemental magic**
 - Pick an element and a zone to see what the day and weather do to that element's magic today and for the next 16 days, and when the element's day and its double weather next line up for +35%
+- With Retail picked, a zone with exact times shows the weathers each day really has, with their Vana'diel hours
 - The element's weather adds 10%, or 25% if it is double weather, and its day adds 10%; the opposing element's weather and day take the same off, and the total stops at +40%. Without an obi this happens on about a third of casts; the element's obi makes every cast get the bonuses, and Hachirin-no-Obi makes every cast get the bonuses and the penalties
 
 **Timers**
@@ -79,7 +84,7 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 **Notorious monsters**
 - 41 NMs that can only appear at certain hours, under a certain moon or in certain weather, such as Haty (Full Moon, 17:00 to 05:00), King Vinegarroon (Dust Storm or Sand Storm) and the Gusgen Mines ghosts (00:00 to 06:00)
 - What each one needs, how it pops (a lottery off its placeholder, a timer, a ??? or a weather change), and when its conditions next line up, soonest first
-- A weather condition is a day whose forecast names that weather, with its place in the forecast; it is likely that day, not certain
+- A weather condition is the time the zone has that weather, where the exact times are known, and otherwise a day whose forecast names it, with its place in the forecast; then it is likely that day, not certain
 - A bell on each NM sets an alarm for when it can next appear
 - Point at, tap or focus an NM's name for its card: its level, the monster it rolls off if it has one, where BG Wiki places it on the map (linked to the page version I checked), what it needs, how it pops, and its drops. Drop rates are LandSandBoat's base rates; Treasure Hunter raises them, and retail and HorizonXI can differ
 - **Killed** marks an NM's time of death; its next chance then waits for its respawn timer or lockout. The time can be edited, × clears it, and **Clear kill times** clears them all
@@ -92,7 +97,7 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 
 **Server rules**
 - The **Retail**, **HorizonXI** and **LSB** pill next to Full and Simple picks whose rules apply where they are known to differ: guild holidays (retail has none; on the other two **Guild holidays** turns them on), the Dynamis wait, which timers are offered, and the Hachirin-no-Obi note. It is Retail unless you pick another, and every open tab follows it
-- The clock, the moon, ships, guild hours, the weather forecast and RSE are the same on all three, and a note under the forecast says how far to trust it on the one you picked. The NM conditions, levels and drops and the fishing rules are LandSandBoat's whichever you pick, and with Retail or HorizonXI picked those panels say so
+- The clock, the moon, ships, guild hours and RSE are the same on all three. Weather is not: Retail uses retail's schedule in every panel, HorizonXI and LSB use the daily table in every panel, and a note in the Weather panel says how far to trust it on the one you picked. The NM conditions, levels and drops and the fishing rules are LandSandBoat's whichever you pick, and with Retail or HorizonXI picked those panels say so
 
 **Simple view**
 - The **Simple** pill in the toolbar keeps the clock, moon and resets, and puts every departure in the order they leave, the 22 guilds and the next eight days with your starred zones' weather on one screen
@@ -107,6 +112,32 @@ Every time on the page is worked out from your device's clock, so keep it set to
 The time math matches the LandSandBoat server: its epoch (886-01-01 00:00 is 2001-12-31 15:00 UTC), its moon cycle and its RSE rotation. The tests check them against Pyogenes' own reference dates, BG Wiki's moon table and the in-game ferry timekeeper schedules.
 
 Departure times are when the boarding door shuts, from the retail packet captures LandSandBoat records for each run. They sit a few Vana'diel minutes after the round numbers older timers list: the Jeuno to San d'Oria airship leaves at 01:14, not 01:10.
+
+### Retail weather times
+
+![The Weather panel with Retail picked, for Jugner Forest: Thunder now, a countdown of five and a half minutes to Sunshine, and a list of the eight changes after it, labeled Experimental](screenshots/ffxi-timer-weather.png)
+
+These times are experimental. Retail's weather isn't random: it follows a schedule that repeats every 2,160 Vana'diel days, which is 86.4 Earth days. LandSandBoat's December 2026 weather update, by sruon, describes it, and this page works out the same schedule in the browser.
+
+**Which zones.** I split the page's 218 zones by how well their part of the schedule is settled. 149 have exact times. 28 never change. For the other 41, LandSandBoat's odds aren't final, so the page shows only the daily forecast there and no times.
+
+**What I measured.** On the evening of December 24, 2026 I recorded the game in Jugner Forest at 60 frames a second, with the computer's clock on screen and checked against internet time. Seven changes of the weather icon could be timed to the frame:
+
+| Change | Seen (US Central) | After the schedule | After the time shown |
+| --- | --- | --- | --- |
+| Thunder to Fog | 9:59:05.4 PM | 31.77 s | 0.44 s |
+| Fog to Thunder | 10:03:39.7 PM | 32.50 s | 1.18 s |
+| Thunder to Clouds | 10:08:20.6 PM | 32.55 s | 1.23 s |
+| Sunshine to Thunder | 10:19:08.4 PM | 32.43 s | 1.11 s |
+| Thunder to Sunshine | 10:25:32.7 PM | 32.66 s | 1.33 s |
+| Sunshine to Thunder | 10:28:51.5 PM | 32.28 s | 0.96 s |
+| Thunder to Clouds | 10:36:20.4 PM | 32.39 s | 1.06 s |
+
+All seven weathers were the right ones, and each came late by nearly the same amount, 32.37 seconds on average. The page moves retail's weather times by 31.3 seconds for that, and nothing else; the clock, the moon and the ships matched the game without it. The changes then came 1.04 seconds after the time shown, on average. An eighth change in between, Clouds to Sunshine, has no icon, so I couldn't time it.
+
+**What that leaves open.** It is one zone on one evening. No other zone has been timed in the game, I don't know why retail's weather runs late or whether the delay stays the same over the months, and a game update can change the schedule. The other checks are of different kinds: a second program, written separately in Python, gives the same schedule for every zone, which tests my code and not the game; and the 58 zones where retail's forecast differs from the older table were checked one by one against retail players' weather reports, most of which LandSandBoat's data was already built from.
+
+If you see a change come at another time, please [open an issue](https://github.com/RadMageIRL/ffxi-timer/issues) with the zone, the weather and the time.
 
 Fixed compared with the old timer:
 
@@ -149,7 +180,9 @@ node tests/smoke.mjs
 node tests/app.mjs
 ```
 
-No dependencies. The tests cover the clock, moon, RSE, resets, every ship schedule, shop hours, weather, the weather finder, morning fog, trips, fishing, NM conditions, elemental magic, timers, the planner, the converter, calendar files, saved data, and the counts the About dialog states, and that the version and every file the page loads match.
+No dependencies. The tests cover the clock, moon, RSE, resets, every ship schedule, shop hours, weather, retail's weather schedule, the weather finder, morning fog, trips, fishing, NM conditions, elemental magic, timers, the planner, the converter, calendar files, saved data, and the counts the About dialog states, and that the version and every file the page loads match.
+
+`tests/retail-weather.mjs` holds the tests of retail's weather schedule, which `tests/run.mjs` runs: the seven timed changes with and without the delay, every change and every day's names in every zone against the Python program (`tests/fixtures/retail-weather-reference.json` has its checksums), the ends of days and cycles, and that HorizonXI and LSB still give the answers v1.0.3 gave.
 
 `tests/smoke.mjs` opens the page in headless Chrome over its DevTools protocol (`CHROME=<path>` picks the browser) with empty storage, after a reload, and with saved data from v0.8. It checks that every file loads, nothing comes from another site, nothing logs an error, and the main controls work. `tests/app.mjs` covers what the page does over time and with real input: typed dates, keyboard focus, storage that fails, alarms, Discord posts and several tabs; `node tests/app.mjs alarms` runs one part. Both start Chrome through `tests/browser.mjs`, which holds every request the page makes, so a test can't reach Discord or any other site, and fails if the page tries. GitHub Actions runs all three on every push and pull request (`.github/workflows/test.yml`).
 
@@ -159,21 +192,24 @@ No dependencies. The tests cover the clock, moon, RSE, resets, every ship schedu
 
 `weather-data.js` is generated by `tools/build-weather.mjs` from LandSandBoat's `sql/zone_weather.sql`, `data/enums/zone.yaml` and the `data/zones` folder (for which zones are cities); the script checks every zone and day against its source before it writes.
 
+`retail-weather.js` works out retail's weather schedule, and `retail-weather-data.js` holds its odds; `tools/build-retail-weather.mjs` generates the data from LandSandBoat's `data/weather.yaml`, `data/enums/` and the `data/zones` folder, and from `tools/retail-weather-zones.json`, my list of the zones settled enough to show times for. The delay is one number, `DELAY` in `retail-weather.js`.
+
 `fishing-data.js` is generated by `tools/build-fishing.mjs` from LandSandBoat's fishing tables in `sql/` and the zone and key item names in `data/enums/`; it keeps only fish the server can hook, and checks its output against the tables.
 
 `nm-data.js` lists each NM's conditions and cites the LandSandBoat lines they come from. `nm-cards.js` is generated by `tools/build-nm-cards.mjs` from LandSandBoat's `mobs.yaml` files (levels, placeholders and drops, with `data/enums/drop_rate.yaml` for the rates) and two files of BG Wiki citations: `tools/nm-maps.json` (map grids, each with the page and revision I checked it against) and `tools/item-names.json` (drop names). Neither file copies those lines: each citation is a file, a line number and a fingerprint of the line at a pinned LandSandBoat commit (`tools/lsb-lines.mjs`), and `node tools/check-nms.mjs <server checkout>` checks that every cited line is still there.
 
-The LandSandBoat files these three are built from are in `third_party/landsandboat/`, with the commit they come from in its `COMMIT` file. The tools rebuild the shipped files from them byte for byte:
+The LandSandBoat files these are built from are in `third_party/landsandboat/`, and for retail's schedule in `third_party/landsandboat-weather/`, each with the commit they come from in its `COMMIT` file. The tools rebuild the shipped files from them byte for byte:
 
 ```
 node tools/build-weather.mjs third_party/landsandboat/sql/zone_weather.sql third_party/landsandboat/data/enums/zone.yaml third_party/landsandboat/data/zones
 node tools/build-fishing.mjs third_party/landsandboat/sql third_party/landsandboat/data/enums
 node tools/build-nm-cards.mjs third_party/landsandboat
+node tools/build-retail-weather.mjs third_party/landsandboat-weather
 ```
 
 ## Data
 
-Ship schedules, shop hours, chest key drops, the RSE quest steps, the weather cycles, the fishing tables, and the NM conditions, levels, placeholders and drops come from [LandSandBoat](https://github.com/LandSandBoat/server)'s data and scripts, at commit `ed34371`. The NM map grids and drop names were checked on BG Wiki; only those facts and the page revisions checked are kept. The code here is my own.
+Ship schedules, shop hours, chest key drops, the RSE quest steps, the weather cycles, the fishing tables, and the NM conditions, levels, placeholders and drops come from [LandSandBoat](https://github.com/LandSandBoat/server)'s data and scripts, at commit `ed34371`. Retail's weather schedule, its odds and the way it is worked out come from LandSandBoat's December 2026 weather update, by sruon, at commit `7d61e2c`. The timing in Jugner Forest is my own. The NM map grids and drop names were checked on BG Wiki; only those facts and the page revisions checked are kept. The code here is my own.
 
 The news bar's headlines come from the official FINAL FANTASY XI site (playonline.com). Only each title, date and link is kept, and every headline links to its page there.
 
@@ -183,9 +219,9 @@ FINAL FANTASY is a registered trademark of Square Enix. This project is not affi
 
 My own code is under the MIT License ([`LICENSE`](LICENSE)): the page (`index.html` and `style.css`), its scripts (`app.js`, `vana.js`, `store.js` and `news.js`), the build tools and their records in `tools/`, and the tests.
 
-Four data files are derived from LandSandBoat, which is licensed under the GNU General Public License version 3, and are licensed under GPL-3.0 as well ([`COPYING`](COPYING)): `weather-data.js`, `fishing-data.js` and `nm-cards.js`, which the build tools generate, and `nm-data.js`, which I wrote from LandSandBoat's scripts and data. Each says so at the top. `third_party/landsandboat/` holds the LandSandBoat files they are built from, under LandSandBoat's own license.
+Six files are derived from LandSandBoat, which is licensed under the GNU General Public License version 3, and are licensed under GPL-3.0 as well ([`COPYING`](COPYING)): `weather-data.js`, `fishing-data.js`, `nm-cards.js` and `retail-weather-data.js`, which the build tools generate, `nm-data.js`, which I wrote from LandSandBoat's scripts and data, and `retail-weather.js`, which works out the weather the way LandSandBoat's server does. Each says so at the top. `third_party/landsandboat/` and `third_party/landsandboat-weather/` hold the LandSandBoat files they are built from, under LandSandBoat's own license.
 
-The page loads those data files, so the site as a whole is offered under the terms of GPL-3.0. Each MIT file can still be used under MIT on its own.
+The page loads those files, so the site as a whole is offered under the terms of GPL-3.0. Each MIT file can still be used under MIT on its own.
 
 Some tables in `vana.js` and `app.js` contain game and server data sourced from LandSandBoat, including ship and airship timings, shop hours, RSE drops and quest details, default timer waits, and fishing and weather values. These files contain original MIT-licensed application code alongside attributed upstream data. This notice does not supersede any applicable upstream licensing requirements.
 

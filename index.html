@@ -21,7 +21,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='13' fill='%230c1018'/%3E%3Crect x='3' y='3' width='58' height='58' rx='11' fill='none' stroke='%232a3550' stroke-width='2'/%3E%3Ccircle cx='29' cy='33' r='17' fill='%238fd0ff'/%3E%3Ccircle cx='37' cy='27' r='14' fill='%230c1018'/%3E%3Ccircle cx='46' cy='45' r='2.5' fill='%23e6c36a'/%3E%3C/svg%3E">
-  <title>FFXI Timer v1.0.3 - Weather Forecasts, Moon Phases &amp; Vana'diel Clock | RadMage Labs</title>
+  <title>FFXI Timer v1.1.0 - Weather Forecasts, Moon Phases &amp; Vana'diel Clock | RadMage Labs</title>
   <meta name="description" content="Final Fantasy XI weather forecasts, moon phases and Vana'diel time, plus airship and ferry schedules, guild hours, RSE, NM and fishing planning, and alarms.">
   <link rel="canonical" href="https://radmagelabs.com/ffxi/">
   <meta property="og:type" content="website">
@@ -44,12 +44,12 @@
    "author": {"@type": "Person", "name": "RadMageIRL", "url": "https://github.com/RadMageIRL"},
    "sameAs": "https://github.com/RadMageIRL/ffxi-timer"}
   </script>
-  <link rel="stylesheet" href="style.css?v=1.0.3">
+  <link rel="stylesheet" href="style.css?v=1.1.0">
 </head>
 <body>
   <main class="app" id="app">
     <header class="topbar">
-      <div class="brand"><h1>ffxi-timer</h1><span class="tagline">v1.0.3 · vana'diel clock · <a href="https://radmagelabs.com/">RadMage Labs</a></span></div>
+      <div class="brand"><h1>ffxi-timer</h1><span class="tagline">v1.1.0 · vana'diel clock · <a href="https://radmagelabs.com/">RadMage Labs</a></span></div>
       <nav class="toolbar" aria-label="Controls">
         <div class="tabs view-tabs" id="view-tabs" role="group" aria-label="View">
           <button type="button" data-view="full" aria-pressed="true" title="Every panel">Full</button>
@@ -143,10 +143,10 @@
       </div>
 
       <div class="card zones-card" id="zones-card" hidden>
-        <div class="card-label">Starred zones</div>
+        <div class="title-row"><div class="card-label">Starred zones</div><span class="state experimental" id="zones-experimental" title="Worked out from a schedule. A game update can change it." hidden>Experimental</span></div>
         <div class="table-wrap">
           <table class="grid starred-zones">
-            <thead><tr><th class="c-star"><span class="sr-only">Star</span></th><th>Zone</th><th>Today: usual, common, rare</th><th class="hide-sm">Tomorrow</th></tr></thead>
+            <thead><tr><th class="c-star"><span class="sr-only">Star</span></th><th>Zone</th><th id="zones-now-head">Today: usual, common, rare</th><th class="hide-sm" id="zones-next-head">Tomorrow</th></tr></thead>
             <tbody id="zones-body"></tbody>
           </table>
         </div>
@@ -238,7 +238,7 @@
 
     <section class="panel" id="weather-panel" aria-labelledby="weather-title">
       <div class="panel-head">
-        <h2 id="weather-title">Weather</h2>
+        <div class="title-row"><h2 id="weather-title">Weather</h2><span class="state experimental" id="wx-experimental" title="Worked out from a schedule. A game update can change it." hidden>Experimental</span></div>
         <div class="option-group">
           <input class="select zone-input" id="wx-zone" list="zone-list" placeholder="Zone" aria-label="Weather zone" autocomplete="off" spellcheck="false">
           <button class="button small star-btn" id="wx-star" type="button" aria-pressed="false" title="Show this zone's weather at the top of the page, in the converter and in the mini clock">☆ Star zone</button>
@@ -246,42 +246,62 @@
           <button class="button small" id="wx-share" type="button" title="Copy a link that opens this zone's forecast">Copy link</button>
         </div>
       </div>
-      <p class="hint">Every Vana'diel day names a usual, a common and a rare weather for each zone, the same ones the game's weather forecast NPCs give. A named weather is likely that day, not certain, it has no set hour, and other weather can come up too. Double weather is in bold.</p>
-      <p class="hint server-note" id="wx-server-note" hidden></p>
-      <p class="hint" id="wx-fog" hidden>Fog can also come up here on days that don't name it. LandSandBoat servers from before the December 2026 weather update show it from 02:00 to 07:00 Vana'diel time whenever the weather would be Clear, Sunshine or Clouds.</p>
-      <div class="table-wrap">
-        <table class="grid weather">
-          <thead><tr><th>Vana'diel day</th><th class="hide-sm">Starts</th><th>In</th><th>Usual</th><th>Common</th><th>Rare</th></tr></thead>
-          <tbody id="wx-body"></tbody>
-        </table>
+      <p class="hint server-note" id="wx-server-note"></p>
+      <div class="wx-now" id="wx-now" hidden></div>
+      <div id="wx-exact" hidden>
+        <h3 class="sub-head">Coming weather</h3>
+        <div class="table-wrap">
+          <table class="grid weather-exact">
+            <thead><tr><th>Weather</th><th>From</th><th class="hide-sm">Until</th><th class="hide-sm">Vana'diel time</th><th class="hide-sm">Lasts</th><th>In</th></tr></thead>
+            <tbody id="wx-coming"></tbody>
+          </table>
+        </div>
       </div>
+      <details class="wx-days" id="wx-days" open>
+        <summary>Day by day: usual, common and rare weather</summary>
+        <p class="hint">Every Vana'diel day names a usual, a common and a rare weather for each zone, the same ones the game's weather forecast NPCs give. A named weather is likely that day, not certain, it has no set hour, and other weather can come up too. Double weather is in bold.</p>
+        <p class="hint" id="wx-fog" hidden>Fog can also come up here on days that don't name it. LandSandBoat servers from before the December 2026 weather update show it from 02:00 to 07:00 Vana'diel time whenever the weather would be Clear, Sunshine or Clouds.</p>
+        <div class="table-wrap">
+          <table class="grid weather">
+            <thead><tr><th>Vana'diel day</th><th class="hide-sm">Starts</th><th>In</th><th>Usual</th><th>Common</th><th>Rare</th></tr></thead>
+            <tbody id="wx-body"></tbody>
+          </table>
+        </div>
+      </details>
       <datalist id="zone-list"></datalist>
     </section>
 
     <section class="panel" id="finder-panel" aria-labelledby="finder-title">
       <div class="panel-head">
-        <h2 id="finder-title">Weather finder</h2>
+        <div class="title-row"><h2 id="finder-title">Weather finder</h2><span class="state experimental" id="wf-experimental" title="Worked out from a schedule. A game update can change it." hidden>Experimental</span></div>
         <div class="option-group">
           <span class="option-label">Search the next</span>
           <select class="select" id="wf-days" aria-label="Vana'diel days to search"></select>
           <button class="button small" id="wf-share" type="button" title="Copy a link that opens the finder with these weathers">Copy link</button>
         </div>
       </div>
-      <p class="hint">Click any weather on the page, or pick some here, to see which zones' forecasts name it and when. A day's usual weather is listed before its common one, and common before rare. Zones that always share their weather are listed together; click a zone for its forecast.</p>
+      <p class="hint" id="wf-hint">Click any weather on the page, or pick some here, to see which zones' forecasts name it and when. A day's usual weather is listed before its common one, and common before rare. Zones that always share their weather are listed together; click a zone for its forecast.</p>
       <div class="chips" id="wf-chips"></div>
       <p class="hint" id="wf-fog" hidden>These tables show the Fog that the forecast names, and Fog also comes up on other days. On LandSandBoat servers from before the December 2026 weather update, that is from 02:00 to 07:00 in every zone outside the cities, whenever the weather would be Clear, Sunshine or Clouds.</p>
-      <h3 class="sub-head">Soonest chances</h3>
+      <h3 class="sub-head" id="wf-exact-head" hidden>Soonest</h3>
+      <div class="table-wrap" id="wf-exact-wrap" hidden>
+        <table class="grid finder-exact">
+          <thead><tr><th>Zones</th><th>Weather</th><th class="hide-sm">From</th><th class="hide-sm">Lasts</th><th>In</th></tr></thead>
+          <tbody id="wf-exact"></tbody>
+        </table>
+      </div>
+      <h3 class="sub-head" id="wf-soon-head">Soonest chances</h3>
       <div class="table-wrap">
         <table class="grid finder">
           <thead><tr><th>Zones</th><th>Chance</th><th>When</th><th class="hide-sm">Starts</th><th>In</th></tr></thead>
           <tbody id="wf-soon"></tbody>
         </table>
       </div>
-      <h3 class="sub-head">Where it is named most often</h3>
-      <p class="hint">Days of the 2,160-day cycle that name it as the usual, common or rare weather. To rank the zones, a usual day counts for about a half, a common day for about a third and a rare day for about a seventh. That is a way to sort them, not how often you will see it.</p>
+      <h3 class="sub-head" id="wf-odds-head">Where it is named most often</h3>
+      <p class="hint" id="wf-odds-hint">Days of the 2,160-day cycle that name it as the usual, common or rare weather. To rank the zones, a usual day counts for about a half, a common day for about a third and a rare day for about a seventh. That is a way to sort them, not how often you will see it.</p>
       <div class="table-wrap">
         <table class="grid odds">
-          <thead><tr><th>Zones</th><th>Usual</th><th>Common</th><th>Rare</th></tr></thead>
+          <thead><tr id="wf-odds-cols"><th>Zones</th><th>Usual</th><th>Common</th><th>Rare</th></tr></thead>
           <tbody id="wf-odds"></tbody>
         </table>
       </div>
@@ -289,7 +309,7 @@
 
     <section class="panel" id="magic-panel" aria-labelledby="magic-title">
       <div class="panel-head">
-        <h2 id="magic-title">Elemental magic</h2>
+        <div class="title-row"><h2 id="magic-title">Elemental magic</h2><span class="state experimental" id="magic-experimental" title="The weather times here are worked out from a schedule. A game update can change it." hidden>Experimental</span></div>
         <div class="option-group">
           <input class="select zone-input" id="magic-zone" list="zone-list" placeholder="Zone" aria-label="Zone for elemental magic" autocomplete="off" spellcheck="false">
           <button class="button small" id="magic-share" type="button" title="Copy a link that opens this element and zone">Copy link</button>
@@ -303,7 +323,7 @@
       </dl>
       <div class="table-wrap">
         <table class="grid magic">
-          <thead><tr><th>Vana'diel day</th><th class="hide-sm">Starts</th><th>In</th><th>Day</th><th>Usual</th><th>Common</th><th>Rare</th><th>Best</th></tr></thead>
+          <thead id="magic-head"></thead>
           <tbody id="magic-body"></tbody>
         </table>
       </div>
@@ -372,6 +392,7 @@
             <option value="any">any chance</option>
             <option value="usual">usual weather only</option>
           </select>
+          <span class="state experimental" id="pl-exact" title="Worked out from a schedule. A game update can change it." hidden>Experimental</span>
         </div>
         <div class="option-group">
           <span class="option-label">Hours</span>
@@ -399,7 +420,7 @@
 
     <section class="panel" id="fishing-panel" aria-labelledby="fishing-title">
       <div class="panel-head">
-        <h2 id="fishing-title">Fishing</h2>
+        <div class="title-row"><h2 id="fishing-title">Fishing</h2><span class="state experimental" id="fishing-experimental" title="The weather times here are worked out from a schedule. A game update can change it." hidden>Experimental</span></div>
         <div class="option-group">
           <input class="select zone-input" id="fish-pick" list="fish-list" placeholder="Fish" aria-label="Fish" autocomplete="off" spellcheck="false">
           <button class="button small" id="fish-share" type="button" title="Copy a link that opens this fish">Copy link</button>
@@ -425,10 +446,10 @@
 
     <section class="panel" id="nm-panel" aria-labelledby="nm-title">
       <div class="panel-head">
-        <h2 id="nm-title">Notorious monsters</h2>
+        <div class="title-row"><h2 id="nm-title">Notorious monsters</h2><span class="state experimental" id="nm-experimental" title="The weather times here are worked out from a schedule. A game update can change it." hidden>Experimental</span></div>
         <button class="button small" id="nm-clear" type="button" title="Clear every kill time" hidden>Clear kill times</button>
       </div>
-      <p class="hint">These NMs can only appear at certain hours, under a certain moon or in certain weather. A weather day is a day whose forecast names that weather, so it is likely then, not certain. A lottery NM takes its placeholder's place by chance when the placeholder respawns after a kill. Press Killed when one dies and its next chance waits for its timer. Point at, tap or focus an NM's name for its level, placeholder, map position and drops. The lottery chances, timers, levels and drop rates are LandSandBoat's.</p>
+      <p class="hint">These NMs can only appear at certain hours, under a certain moon or in certain weather. A weather condition is the time the zone has that weather, where the exact times are known, and otherwise a day whose forecast names it, when it is likely, not certain. A lottery NM takes its placeholder's place by chance when the placeholder respawns after a kill. Press Killed when one dies and its next chance waits for its timer. Point at, tap or focus an NM's name for its level, placeholder, map position and drops. The lottery chances, timers, levels and drop rates are LandSandBoat's.</p>
       <p class="hint server-note" id="nm-server-note" hidden></p>
       <div class="table-wrap">
         <table class="grid nms">
@@ -504,7 +525,7 @@
 
   <dialog class="about" id="about-dialog" aria-labelledby="about-title">
     <form method="dialog" class="about-body">
-      <h2 id="about-title">ffxi-timer v1.0.3</h2>
+      <h2 id="about-title">ffxi-timer v1.1.0</h2>
       <p>A Vana'diel clock and schedule board for Final Fantasy XI. Everything is computed in the page from this device's clock, so keep that clock set to update automatically. Nothing is sent anywhere except alarm posts to a Discord webhook if you set one. The only thing fetched is the news bar's headlines, from this same site, and only while the bar is open.</p>
       <h3>What it shows</h3>
       <ul>
@@ -519,8 +540,9 @@
         <li>Add to calendar: calendar lists and planner windows download as an .ics file for Google Calendar, Outlook or Apple Calendar, with a reminder</li>
         <li>A converter between Earth and Vana'diel dates and times, with the weekday, moon and your starred zones' weather</li>
         <li>RSE details for any week: the chest key to trade, every monster that drops it, your race's set pieces and the sachet NM</li>
-        <li>A weather forecast for 218 zones, and weather as a planner condition; press Star zone to keep a zone's weather for today and tomorrow at the top and in the mini clock</li>
-        <li>A weather finder: click any weather to see which zones are most likely to have it and when</li>
+        <li>A weather forecast for 218 zones, and weather as a planner condition; press Star zone to keep a zone's weather at the top and in the mini clock</li>
+        <li>Retail weather times (experimental): when the weather changes, to the second, in 149 of those zones, with Retail picked</li>
+        <li>A weather finder: click any weather to see which zones have it next, or are most likely to, and when</li>
         <li>41 notorious monsters that only appear at certain hours, under a certain moon or in certain weather: what each one needs, how it pops, and when it can next appear, with an alarm</li>
         <li>Kill times for timed NMs: press Killed and the NM's next chance waits for its timer</li>
         <li>A card for each NM: point at, tap or focus its name for its level, the monster it pops from, where BG Wiki places it on the map, and its drops at LandSandBoat's base rates</li>
@@ -535,7 +557,8 @@
         <li>Server rules next to Full and Simple: Retail, HorizonXI or another LandSandBoat server (LSB). They set guild holidays, the Dynamis wait, which timers are offered and the obi note to that server's rules, where those are confirmed</li>
       </ul>
       <h3>Accuracy</h3>
-      <p>Departure times are when the boarding door shuts, from the retail packet captures LandSandBoat records for each run. They sit a few Vana'diel minutes after the round numbers older timers list, so the Jeuno to San d'Oria airship shows 01:14 rather than 01:10. Moon phase names follow the percent ranges BG Wiki lists, which are not symmetric: 43% waning is still Last Quarter and 38% waxing is still a Waxing Crescent. Chest key drops, guild hours, the RSE quest steps and the weather tables come from LandSandBoat's data and scripts. Times and schedules are the same on every server. Retail dropped guild holidays in June 2014, so with Retail picked guilds are open every day; on HorizonXI and other LandSandBoat servers it is a server setting, so Guild holidays turns them on. NM conditions, timers and drops, and fishing, follow LandSandBoat's rules whichever server is picked, and the panels say so where that server differs. Weather is the forecast the game's NPCs give: each day names three weathers, each of them likely that day but not certain, and other weather can come up too.</p>
+      <p>Departure times are when the boarding door shuts, from the retail packet captures LandSandBoat records for each run. They sit a few Vana'diel minutes after the round numbers older timers list, so the Jeuno to San d'Oria airship shows 01:14 rather than 01:10. Moon phase names follow the percent ranges BG Wiki lists, which are not symmetric: 43% waning is still Last Quarter and 38% waxing is still a Waxing Crescent. Chest key drops, guild hours, the RSE quest steps and the weather tables come from LandSandBoat's data and scripts. The clock, the moon, ships and shop hours are the same on every server. Retail dropped guild holidays in June 2014, so with Retail picked guilds are open every day; on HorizonXI and other LandSandBoat servers it is a server setting, so Guild holidays turns them on. NM conditions, timers and drops, and fishing, follow LandSandBoat's rules whichever server is picked, and the panels say so where that server differs. The weather forecast is the one the game's NPCs give: each day names three weathers, each of them likely that day but not certain, and other weather can come up too.</p>
+      <p>With Retail picked, 149 of the 218 zones also show when the weather changes. These times are experimental. Retail's weather follows a schedule that repeats every 2,160 Vana'diel days (86.4 Earth days), and the page works the times out from LandSandBoat's record of it. Another 28 zones never change, and the other 41 have only the daily forecast. In a recording from Jugner Forest on December 24, 2026, seven changes came 0.4 to 1.3 seconds after the times shown here. That is the only zone timed in the game so far, and a game update can change the schedule.</p>
       <h3>Shortcuts</h3>
       <p><kbd>S</kbd> simple or full view · <kbd>T</kbd> theme · <kbd>M</kbd> mini clock · <kbd>?</kbd> this dialog</p>
       <h3>Source and feedback</h3>
@@ -547,13 +570,15 @@
   <div class="nm-card" id="nm-card" role="dialog" aria-label="NM details" hidden></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
-  <script src="weather-data.js?v=1.0.3"></script>
-  <script src="fishing-data.js?v=1.0.3"></script>
-  <script src="nm-data.js?v=1.0.3"></script>
-  <script src="nm-cards.js?v=1.0.3"></script>
-  <script src="vana.js?v=1.0.3"></script>
-  <script src="store.js?v=1.0.3"></script>
-  <script src="news.js?v=1.0.3"></script>
-  <script src="app.js?v=1.0.3"></script>
+  <script src="weather-data.js?v=1.1.0"></script>
+  <script src="retail-weather-data.js?v=1.1.0"></script>
+  <script src="retail-weather.js?v=1.1.0"></script>
+  <script src="fishing-data.js?v=1.1.0"></script>
+  <script src="nm-data.js?v=1.1.0"></script>
+  <script src="nm-cards.js?v=1.1.0"></script>
+  <script src="vana.js?v=1.1.0"></script>
+  <script src="store.js?v=1.1.0"></script>
+  <script src="news.js?v=1.1.0"></script>
+  <script src="app.js?v=1.1.0"></script>
 </body>
 </html>

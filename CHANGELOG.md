@@ -2,6 +2,29 @@
 
 Every version of ffxi-timer and what changed in it, newest first. Dates are the day I released each one.
 
+## v1.1.0 (2026-12-25)
+
+Added
+- Retail weather times, experimental. With Retail picked, 149 of the 218 zones show the weather now, a countdown to the next change, and the changes after it, to the second. They are worked out in the browser from the schedule retail's weather follows, which repeats every 2,160 Vana'diel days, as LandSandBoat's December 2026 weather update describes it.
+- 28 zones never change and say so. For the other 41 the odds in LandSandBoat's data aren't final, so they keep the daily forecast and show no times.
+- The times are 31.3 seconds later than the schedule alone gives, because retail's weather was. I timed seven changes in a recording of the game in Jugner Forest: they came 32.37 seconds after the schedule on average, and 1.04 seconds after the times the page now shows. No other zone has been timed in the game. The README has the measurements and what they leave open. Only retail's weather uses this delay; the clock, the moon, ships and everything else are unchanged.
+- The same times are used all over the page when Retail is picked: starred zones, the weather finder, the planner and its alarms, Elemental magic, Fishing, Notorious monsters, the converter, the mini clock and calendar files. An Experimental label marks them. The Simple view's table of the next eight days keeps each day's usual weather.
+- Clear can be picked in the weather finder with Retail, since the schedule has it.
+
+Changed
+- With Retail picked, the daily forecast is retail's own. It differs from the table the page used before in 58 zones, most of all in places such as Mhaura, Bibiki Bay, Tavnazian Safehold and Aht Urhgan Whitegate, and Throne Room [S] now changes. I checked each of them against retail players' reports; for 11 of the zones there is only the daily forecast.
+- With HorizonXI or LSB picked, the weather is exactly what it was in v1.0.3.
+- With Retail picked, planner and NM alarms with a weather condition ring for the time the weather starts, in zones where it is known. They used to ring for the start of a day that names it.
+- With Retail picked, an NM that needs Fog waits for retail's own fog instead of the hours from 02:00 to 07:00 that older LandSandBoat servers use.
+
+Fixed
+- A shared planner link that named no weekday or moon opened with Firesday and New Moon picked.
+- After the computer's clock is set back, lists are made again for the new time.
+
+Tests
+- `tests/retail-weather.mjs` is new: the seven timed changes, every zone against a second program written in Python, the ends of days and cycles, and that HorizonXI and LSB give the answers v1.0.3 gave.
+- The browser tests cover the new panels, switching servers with alarms set, and the page without the new data file.
+
 ## v1.0.3 (2026-12-24)
 
 Fixed

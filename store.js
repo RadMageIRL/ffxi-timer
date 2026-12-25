@@ -155,7 +155,7 @@
     take('wxZone', inSet(ctx.zones));
     take('wxCount', oneOf([8, 16, 32, 64]));
     take('discord', accept((v) => v === '' || (typeof v === 'string' && DISCORD_URL.test(v))));
-    take('wxFind', listOf(intIn(1, ctx.weathers - 1)));
+    take('wxFind', listOf(intIn(0, ctx.weathers - 1)));
     take('wxFindDays', oneOf([8, 16, 32, 64]));
     take('starredZones', listOf(inSet(ctx.zones)));
     take('savedPlans', listOf((q) => { const r = checkQuery(q, ctx); return r && !isEmptyQuery(r.value) ? r : null; }));

@@ -325,7 +325,15 @@
   }
   const loadWeather = () => { if (!weatherIndex && root.VanaWeatherData) useWeatherData(root.VanaWeatherData); return !!weatherIndex; };
   const unpack = (v) => ({ normal: v >> 10, common: (v >> 5) & 31, rare: v & 31 });
+  // The table above is one forecast; a page can put another in its place, as this one does with retail's schedule
+  // (retail-weather.js) while Retail is picked. Everything below then answers from that one alone, so a panel never
+  // mixes the two. It has to know every zone: status, key, day, periods and share, as retail-weather.js has them.
+  let forecast = null;
+  function useForecast(source) { forecast = source || null; weatherGroupList = null; }
+  // Whether the times at which the weather changes are known for a zone.
+  const hasExactWeather = (zoneId) => !!forecast && forecast.status(zoneId) === 'settled';
   function weatherOf(zoneId, dayNumber) {
+    if (forecast) return forecast.day(zoneId, dayNumber);
     const z = loadWeather() && weatherIndex.get(zoneId);
     if (!z) return null;
     if (z.fixed) return unpack(z.packed);
@@ -340,18 +348,20 @@
   // what its servers do. A zone fixed on an elemental weather never rolls anything else.
   const FOG = 3, FOG_FROM = 2, FOG_TO = 7;
   const isCity = (zoneId) => loadWeather() && (weatherData.cities || []).includes(zoneId);
+  // Only the table's servers do this; retail's schedule has its own fog.
   function hasMorningFog(zoneId) {
-    const z = loadWeather() && weatherIndex.get(zoneId);
+    const z = !forecast && loadWeather() && weatherIndex.get(zoneId);
     return !!z && !isCity(zoneId) && (!z.fixed || unpack(z.packed).normal < 4);
   }
-  // Zones that share a pattern, or the same fixed weather, always have the same weather: one group.
+  // Zones that share a pattern, or the same fixed weather, always have the same weather: one group. `exact` is a
+  // group whose changes are known to the minute.
   function weatherGroups() {
     if (!loadWeather()) return [];
     if (!weatherGroupList) {
       const groups = new Map();
       for (const z of weatherZones()) {
-        const full = weatherIndex.get(z.id), key = full.fixed ? `f${full.packed}` : `p${full.pattern}`;
-        if (!groups.has(key)) groups.set(key, { key, fixed: z.fixed, zones: [] });
+        const full = weatherIndex.get(z.id), key = forecast ? forecast.key(z.id) : full.fixed ? `f${full.packed}` : `p${full.pattern}`;
+        if (!groups.has(key)) groups.set(key, { key, fixed: forecast ? forecast.status(z.id) === 'constant' : z.fixed, exact: hasExactWeather(z.id), zones: [] });
         groups.get(key).zones.push({ id: z.id, name: z.name });
       }
       weatherGroupList = [...groups.values()];
@@ -365,13 +375,18 @@
   const TIER_SHARE = [0.5, 0.35, 0.15];
 
   // Every stretch in the next `days` Vana'diel days when one of the weathers can happen, per zone
-  // group, best slot first and soonest first within it. A fixed zone is one entry marked `always`.
+  // group, best slot first and soonest first within it. A fixed zone is one entry marked `always`. A group with
+  // exact weather has an entry marked `exact` for each time the weather comes, with its real start and end.
   function findWeather(t, ids, days = 16) {
     const today = clock(t).dayNumber, out = [];
     for (const g of weatherGroups()) {
       if (g.fixed) {
         const w = weatherOf(g.zones[0].id, today);
         if (weatherTier(w, ids) >= 0) out.push({ group: g, tier: 0, weather: w.normal, always: true, start: t, end: Infinity });
+        continue;
+      }
+      if (g.exact) {
+        for (const p of forecast.periods(g.zones[0].id, t, dayStartOf(today + days))) if (ids.includes(p.weather)) out.push({ group: g, tier: 0, weather: p.weather, always: false, exact: true, start: p.start, end: p.end });
         continue;
       }
       let run = null;
@@ -383,6 +398,12 @@
       }
     }
     return out.sort((a, b) => a.tier - b.tier || b.always - a.always || a.start - b.start);
+  }
+  // With a forecast that has exact times: for each group that has them, how much of the cycle the weathers take and
+  // how many times they come in it, most first.
+  function weatherShare(ids) {
+    return weatherGroups().filter((g) => g.exact || (forecast && g.fixed)).map((g) => ({ group: g, ...forecast.share(g.zones[0].id, ids) }))
+      .filter((r) => r.share > 0).sort((a, b) => b.share - a.share || b.times - a.times);
   }
   // For each zone group, how many days of the 2,160-day cycle the weathers are usual, common or rare,
   // ranked by how much of the cycle they are likely to cover.
@@ -480,8 +501,9 @@
   // What changes with the server, where it has been confirmed: whether guild holidays exist at all (retail
   // dropped them in June 2014; on HorizonXI and other LandSandBoat servers it is a server setting, off by
   // default in LandSandBoat and unconfirmed for HorizonXI), lockouts that differ, timer presets for content
-  // the server doesn't have, and Hachirin-no-Obi, which is out of HorizonXI's era. Everything else, the
-  // clock, ships, weather and RSE included, is the same on all three.
+  // the server doesn't have, and Hachirin-no-Obi, which is out of HorizonXI's era. The weather differs too: the page
+  // uses retail's schedule for retail (useForecast) and the table for the other two. The clock, ships and RSE are
+  // the same on all three.
   const SERVERS = {
     retail: { id: 'retail', name: 'Retail', holidays: false, timers: {}, hidden: [], hachirin: true },
     // HorizonXI's server info page: "Account lockout is 3/week, 2/char/week", reset at the weekly tally.
@@ -515,10 +537,12 @@
     const day = DAYS[weekday].element;
     return day === element ? 10 : day === OPPOSED[element] ? -10 : 0;
   }
-  // A day's effect in a zone: the day's part, each weather slot's part, and the best and worst totals.
+  // A day's effect in a zone: the day's part, each weather slot's part, and the best and worst totals. With exact
+  // weather the slots are the weathers the day really has, each with its start and end that day.
   function magicDay(element, zoneId, dayNumber) {
-    const day = dayEffect(element, mod(dayNumber, 8)), w = weatherOf(zoneId, dayNumber);
-    const slots = w ? [w.normal, w.common, w.rare].map((id) => ({ id, effect: weatherEffect(element, id) })) : [];
+    const day = dayEffect(element, mod(dayNumber, 8)), exact = hasExactWeather(zoneId), w = exact ? null : weatherOf(zoneId, dayNumber);
+    const slots = exact ? cut(forecast.periods(zoneId, dayStartOf(dayNumber), dayStartOf(dayNumber + 1)), dayStartOf(dayNumber), dayStartOf(dayNumber + 1)).map((p) => ({ id: p.weather, effect: weatherEffect(element, p.weather), start: p.start, end: p.end }))
+      : w ? [w.normal, w.common, w.rare].map((id) => ({ id, effect: weatherEffect(element, id) })) : [];
     const effects = slots.length ? slots.map((s) => s.effect) : [0];
     return { day, slots, best: Math.min(MAGIC_CAP, day + Math.max(...effects)), worst: day + Math.min(...effects) };
   }
@@ -535,9 +559,10 @@
   let nmData = null;
   const useNmData = (data) => { nmData = data; };
   const nmList = () => { if (!nmData && root.VanaNmData) nmData = root.VanaNmData; return nmData || []; };
-  // Fog in these NMs' zones only ever comes from the morning fog: the zones never roll Fog itself (a
-  // test checks it), and outside cities a Clear, Sunshine or Clouds roll shows as Fog from 02:00 to 07:00.
-  const isFogOnly = (nm) => !!nm.weather && nm.weather.length === 1 && nm.weather[0] === FOG;
+  // By the table, fog in these NMs' zones only ever comes from the morning fog: the zones never roll Fog itself (a
+  // test checks it), and outside cities a Clear, Sunshine or Clouds roll shows as Fog from 02:00 to 07:00. Retail's
+  // schedule has fog of its own, at any hour.
+  const isFogOnly = (nm) => !forecast && !!nm.weather && nm.weather.length === 1 && nm.weather[0] === FOG;
   // An NM's conditions as a search for findWindows.
   function nmQuery(nm) {
     const fog = isFogOnly(nm);
@@ -567,12 +592,19 @@
   // Windows from t on when every condition holds, merged across midnights. Weekday, moon and weather
   // are per-day conditions; hours narrow each matching day. A window already open at t is included.
   // Weather needs a zone and elements; weatherChance 'usual' accepts only the day's normal weather.
+  // In a zone with exact weather a window is the time the weather is really there, cut to the other conditions; it
+  // carries the weathers it has, and weatherChance doesn't apply.
   // Two forms the planner's own controls don't make: `hours`, a list of [from, to) hour spans in place
   // of from/to, and `weatherIds`, exact weathers in place of elements.
   // Weekdays repeat every 8 days, the moon every 84 and weather every 2,160, so every combination
   // recurs within their least common multiple, 15,120 days: a search that long that finds nothing
   // means never.
   const FULL_CYCLE = 15120;
+  // Exact weather changes a few minutes past a Vana'diel hour, so cutting it to whole hours or days can leave a
+  // second or two. Nobody can use those, and they are shorter than what the times are good for.
+  const SLIVER = 10000;
+  // The parts of weather periods inside [from, to), without the slivers.
+  const cut = (list, from, to) => list.map((p) => ({ weather: p.weather, start: Math.max(p.start, from), end: Math.min(p.end, to) })).filter((p) => p.end - p.start >= SLIVER);
   function findWindows(t, query, count = 8, horizonDays = FULL_CYCLE) {
     const q = query || {}, segs = q.hours && q.hours.length ? [...q.hours].sort((a, b) => a[0] - b[0]) : hourSegments(q.from, q.to);
     const minP = q.minPercent ?? 0, maxP = q.maxPercent ?? 100;
@@ -583,15 +615,23 @@
       const w = weatherOf(q.zone, n);
       return !!w && (wxIds.includes(w.normal) || (q.weatherChance !== 'usual' && (wxIds.includes(w.common) || wxIds.includes(w.rare))));
     };
+    const exact = !!wxIds && hasExactWeather(q.zone);
+    if (exact && !forecast.share(q.zone, wxIds).share) return []; // the zone never has it, so no day needs a look
     const dayMatches = (n) => {
       const m = moonOfDay(n);
       return (!q.weekdays || !q.weekdays.length || q.weekdays.includes(mod(n, 8)))
         && (!q.phases || !q.phases.length || q.phases.includes(m.phase))
         && m.percent >= minP && m.percent <= maxP
-        && (!wxIds || weatherMatches(n));
+        && (!wxIds || exact || weatherMatches(n));
     };
     const out = [];
     let cur = null;
+    const keep = (w) => { if (w && w.end > t && !(exact && w.end - w.start < SLIVER)) out.push(w); };
+    const add = (start, end, weather) => {
+      if (cur && cur.end === start) { cur.end = end; if (exact && !cur.weathers.includes(weather)) cur.weathers.push(weather); return; }
+      keep(cur);
+      cur = exact ? { start, end, weathers: [weather] } : { start, end };
+    };
     // Walk back over matching days so a window already open at t (a full moon is 7 days long)
     // keeps its real start. One moon cycle back is as far as any condition can run unbroken.
     const today = clock(t).dayNumber;
@@ -601,13 +641,11 @@
       if (!dayMatches(n)) continue;
       for (const [a, b] of segs) {
         const start = dayStartOf(n) + a * HOUR, end = dayStartOf(n) + b * HOUR;
-        if (cur && cur.end === start) { cur.end = end; continue; }
-        if (cur && cur.end > t) out.push(cur);
-        cur = { start, end };
+        if (exact) { for (const p of forecast.periods(q.zone, start, end)) if (wxIds.includes(p.weather)) add(Math.max(p.start, start), Math.min(p.end, end), p.weather); } else add(start, end);
         if (out.length >= count) break;
       }
     }
-    if (cur && cur.end > t && out.length < count) out.push(cur);
+    if (out.length < count) keep(cur);
     return out.slice(0, count);
   }
 
@@ -646,8 +684,8 @@
     mod, clock, dayStartOf, fromVana, minuteOfDay, isDaytime, phaseOf, moonOfDay, moon, nextPhaseChange,
     rse, rseOfWeek, rseWeeks, nextJpMidnight, nextConquestTally,
     routeStatus, nextDeparture, departureMinutes, PORTS, portsFrom, earliestTrip, findTrips, guildStatus, nextGuildOpening,
-    WEATHERS, WEATHER_ELEMENT, isDoubleWeather, weatherIdsFor, useWeatherData, weatherOf, weatherZones,
-    FOG, FOG_FROM, FOG_TO, isCity, hasMorningFog, weatherGroups, weatherTier, findWeather, weatherOdds,
+    WEATHERS, WEATHER_ELEMENT, isDoubleWeather, weatherIdsFor, useWeatherData, useForecast, hasExactWeather, weatherOf, weatherZones,
+    FOG, FOG_FROM, FOG_TO, isCity, hasMorningFog, weatherGroups, weatherTier, findWeather, weatherOdds, weatherShare,
     fishingMoon, fishingMoonOfDay, FISH_MOON, FISH_MOON_CITY, FISH_MOON_BEST, FISH_WEATHER, BITE_WAIT, BITE_HOURS,
     bestFishingMoons, useFishingData, fishList, fishOf, fishSpots, MOON_CYCLE_PHASE, useNmData, nmList, nmQuery, isFogOnly,
     OPPOSED, MAGIC_CAP, MAGIC_ROLL, weatherEffect, dayEffect, magicDay, TIMER_KINDS, timerReady, SERVERS, timerRule,
