@@ -332,8 +332,9 @@
   function useForecast(source) { forecast = source || null; weatherGroupList = null; }
   // Whether the times at which the weather changes are known for a zone.
   const hasExactWeather = (zoneId) => !!forecast && forecast.status(zoneId) === 'settled';
-  function weatherOf(zoneId, dayNumber) {
-    if (forecast) return forecast.day(zoneId, dayNumber);
+  function weatherOf(zoneId, dayNumber) { return forecast ? forecast.day(zoneId, dayNumber) : tableWeatherOf(zoneId, dayNumber); }
+  // The table's own answer, whichever forecast the page has picked (Streamer Mode asks for a server of its own).
+  function tableWeatherOf(zoneId, dayNumber) {
     const z = loadWeather() && weatherIndex.get(zoneId);
     if (!z) return null;
     if (z.fixed) return unpack(z.packed);
@@ -695,7 +696,7 @@
     mod, clock, dayStartOf, fromVana, minuteOfDay, isDaytime, phaseOf, moonOfDay, moon, nextPhaseChange,
     rse, rseOfWeek, rseWeeks, nextJpMidnight, nextConquestTally,
     routeStatus, nextDeparture, departureMinutes, PORTS, portsFrom, earliestTrip, findTrips, guildStatus, nextGuildOpening,
-    WEATHERS, WEATHER_ELEMENT, isDoubleWeather, weatherIdsFor, useWeatherData, useForecast, hasExactWeather, weatherOf, weatherZones,
+    WEATHERS, WEATHER_ELEMENT, isDoubleWeather, weatherIdsFor, useWeatherData, useForecast, hasExactWeather, weatherOf, tableWeatherOf, weatherZones,
     FOG, FOG_FROM, FOG_TO, isCity, hasMorningFog, weatherGroups, weatherTier, findWeather, weatherOdds, weatherShare,
     fishingMoon, fishingMoonOfDay, FISH_MOON, FISH_MOON_CITY, FISH_MOON_BEST, FISH_WEATHER, BITE_WAIT, BITE_HOURS,
     bestFishingMoons, useFishingData, fishList, fishOf, fishSpots, MOON_CYCLE_PHASE, useNmData, nmList, nmQuery, isFogOnly,

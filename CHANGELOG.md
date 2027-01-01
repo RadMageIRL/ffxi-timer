@@ -2,6 +2,18 @@
 
 Every version of ffxi-timer and what changed in it, newest first. Dates are the day I released each one.
 
+## v1.2.0 (2027-01-01)
+
+Added
+- **Streamer Mode**: overlays of these timers for OBS. Its dialog opens from the top or the bottom of the page. Pick timers and a look, watch the overlay live, and copy its address for a browser source.
+  - Timers: the Vana'diel clock, day and moon, JP midnight, the conquest tally, RSE now, next and for each race, every ship and airship route or the next departures of each kind, every guild and shop, and the weather of 218 zones. Retail, HorizonXI and LSB rules, and guild holidays, can be chosen for each overlay.
+  - Look: three layouts, a transparent, see-through or solid background, text size, colors, a shadow or outline, and names, details, icons and a heading to turn on or off. The dialog also says what size the browser source should have.
+  - Everything is in the address: no account, and nothing is saved. Each source can have its own, and the README lists every setting. Addresses of this version will keep working.
+  - An overlay says how sure the weather is, as the page does: Experimental for Retail's worked-out times, Likely for a day's forecast.
+  - It keeps counting when the connection drops, and picks up a new version of the page by itself.
+  - A small radmagelabs.com line is on by default and can be turned off.
+- Streamer Mode's files load only when you open it. The page's layout, settings, alarms and addresses are unchanged.
+
 ## v1.1.1 (2026-12-25)
 
 Added

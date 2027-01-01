@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import retailWeather from './retail-weather.mjs';
+import { streamerTests } from './streamer.mjs';
 
 const V = createRequire(import.meta.url)('../vana.js');
 let passed = 0, failed = 0;
@@ -1003,9 +1004,9 @@ test('the header, footer and About have Share and link to the Issues page and Bu
   assert.equal(links('https://github.com/RadMageIRL/ffxi-timer/issues'), 3);
   assert.equal(links('https://buymeacoffee.com/radmageirl'), 3);
   assert.equal(html.split(' data-share').length - 1, 3);
-  // Share passes the canonical address, and the tagline keeps its RadMage Labs link.
+  // Share passes the canonical address, and the tagline keeps its RadMage Labs link, with Streamer Mode after it.
   assert.ok(html.includes('<link rel="canonical" href="https://radmagelabs.com/ffxi/">'));
-  assert.match(html, /<span class="tagline">v[\d.]+ · vana'diel clock · <a href="https:\/\/radmagelabs\.com\/">RadMage Labs<\/a><\/span>/);
+  assert.match(html, /<span class="tagline">v[\d.]+ · vana'diel clock · <a href="https:\/\/radmagelabs\.com\/">RadMage Labs<\/a><span class="streamer-entry"> · <button [^>]*data-streamer[^>]*>streamer mode<\/button><\/span><\/span>/);
 });
 
 const repoFile = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -1196,6 +1197,9 @@ test('the workflows use actions that run on a current Node, ask for no more than
   assert.match(testFlow, /\[22, 24\]/);
   assert.doesNotMatch(news, /every hour and commits/);
 });
+
+// ---- Streamer Mode ----
+streamerTests(test, VERSION);
 
 // ---- Retail's weather schedule ----
 retailWeather(test);

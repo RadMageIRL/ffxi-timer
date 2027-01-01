@@ -149,6 +149,13 @@ h1::after { content: "_"; color: var(--accent); animation: blink 1.15s steps(1) 
 .tagline a, .tagline .link-button { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 .jump a, .jump .link-button { display: inline-block; min-width: 24px; padding: 0 2px; text-align: center; }
 .tagline a:hover, .tagline .link-button:hover { color: var(--accent); text-decoration-style: solid; }
+/* Streamer Mode: beside the title, or on wide screens, where the toolbar shares the title's line, beside Share.
+   Only where nothing has to move for it, which depends on how wide this device's monospace font is, so the header
+   is measured in its characters. The footer has it at every width. */
+.topbar { container-type: inline-size; }
+.streamer-entry { display: none; }
+@container (min-width: 84ch) and (max-width: 156ch) { .streamer-entry:not(.wide) { display: inline; } }
+@container (min-width: 161ch) { .streamer-entry.wide { display: inline; } }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 .button {

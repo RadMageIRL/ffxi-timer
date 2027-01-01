@@ -2490,6 +2490,29 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     } catch (e) { useInterval(); }
   }
 
+  // ---- Streamer Mode (overlays for OBS) ----
+  // Its files load the first time it is opened and cost nothing before that.
+  const VERSION_TAG = (() => { try { return new URL(document.currentScript.src).search; } catch (e) { return ''; } })();
+  const STREAMER_FILES = ['streamer-core.js', 'streamer-source.js', 'streamer-dialog.js'];
+  let streamer = null;
+  function loadStreamer() {
+    const load = (src) => new Promise((ok, fail) => {
+      const s = el('script');
+      s.src = src + VERSION_TAG; s.onload = ok; s.onerror = () => fail(new Error(src));
+      document.head.append(s);
+    });
+    return STREAMER_FILES.reduce((before, src) => before.then(() => load(src)), Promise.resolve())
+      .then(() => window.StreamerDialog.create({ source: window.StreamerSource, now: () => Date.now(), options: () => ({ server: server().id, holidays: holidaysOn() ? 'yes' : 'no' }) }));
+  }
+  function wireStreamer() {
+    for (const b of document.querySelectorAll('[data-streamer]')) b.addEventListener('click', async () => {
+      try { (await (streamer = streamer || loadStreamer())).open(b); } catch (e) {
+        streamer = null; // a dropped connection: the next press tries again
+        toast('Streamer Mode did not load', 'Check the connection and try again.');
+      }
+    });
+  }
+
   // Each start-up step on its own too, so the clock starts whatever happens to one of them.
   safely('theme', () => applyTheme(themeMode));
   if (miniMode) {
@@ -2503,7 +2526,7 @@ ${V.DAYS.map((d) => `.el-${d.element} { color: var(--${d.element}); }`).join('\n
     safely('view', applyView);
     safely('shared link', () => { target = applyHash(location.hash); });
     for (const [name, step] of [['controls', wire], ['toolbar', paintToolbar], ['server rules', paintServer], ['notifications', paintNotify], ['guild filter', buildGuildFilter],
-      ['calendar controls', buildCalendarControls], ['planner controls', buildPlanner], ['news', wireNews]]) safely(name, step);
+      ['calendar controls', buildCalendarControls], ['planner controls', buildPlanner], ['news', wireNews], ['streamer mode', wireStreamer]]) safely(name, step);
     safely('shared link', () => openTarget(target));
     if (repairs.length) toast('Saved data repaired', `${repairs.join('. ')}. The data as it was is kept in this browser's storage with _backup after its name.`);
     // The alarm tab: wait in line for the lock, and take it over on a click or key press here.

@@ -1,4 +1,4 @@
-# ffxi-timer v1.1.1
+# ffxi-timer v1.2.0
 
 A Vana'diel clock and schedule board for Final Fantasy XI: the time, the moon, every airship and ferry, guild and shop hours, RSE, weather and where to find it, a planner for lining conditions up, and alarms. It follows in the footsteps of Pyogenes' [FFXI Time Information](https://www.pyogenes.com/ffxi/timer/v2.html) page, rebuilt with current schedule data.
 
@@ -6,7 +6,7 @@ A Vana'diel clock and schedule board for Final Fantasy XI: the time, the moon, e
 
 ![ffxi-timer in the Vana'diel theme: the clock on Earthsday 10:50 with a 74% waning moon, and the airship board with Jeuno to Kazham and Windurst to Jeuno boarding](screenshots/ffxi-timer-vana.png)
 
-It is a plain HTML page with no build step and no server. Everything is worked out in the browser from the Earth clock. Nothing is sent anywhere except alarm posts to a Discord webhook if you set one, and the only thing fetched is the news bar's headlines, from the same site, while the bar is open. Settings, starred routes and alarms stay in that browser's local storage.
+It is a plain HTML page with no build step and no server. Everything is worked out in the browser from the Earth clock. Nothing is sent anywhere except alarm posts to a Discord webhook if you set one, and the only thing fetched is the news bar's headlines, from the same site, while the bar is open. ([Streamer Mode](#streamer-mode) overlays are a page of their own; what they ask for is described there.) Settings, starred routes and alarms stay in that browser's local storage.
 
 ## What it shows
 
@@ -107,6 +107,75 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 
 **Themes**: system, light, dark and Vana'diel (the game's blue menu windows) on the **Theme** button. Text in every theme has at least WCAG AA contrast.
 
+## Streamer Mode
+
+Overlays for OBS, or any other program with a browser source: the Vana'diel clock, day and moon, JP midnight and the conquest tally, RSE, every airship, ferry and boat, every guild and shop, and the weather of any zone. Open **streamer mode** at the top of the page (at some window widths only at the bottom), pick timers and a look, watch the live preview, and copy the address. Everything is in that address. There is no account and nothing to install, nothing is saved, and every browser source can have its own.
+
+### Add it to OBS
+
+1. In Streamer Mode, press **Copy OBS URL**, and note the recommended width and height shown under the preview.
+2. In OBS, under **Sources**, choose **+** and then **Browser**.
+3. Paste the address into **URL**, and enter the **Width** and **Height**.
+4. Leave **Custom CSS** as OBS fills it in, and confirm.
+5. For another set of timers, add another browser source with its own address.
+
+The overlay is transparent unless you choose a background, updates by itself, and keeps counting if the connection drops. It starts again correctly when OBS does, and it works with "Shutdown source when not visible" and "Refresh browser source when scene becomes active" on or off.
+
+### Examples
+
+- The Vana'diel clock, the moon and the next three ferries:  
+  <https://radmagelabs.com/ffxi/overlay.html?v=1&events=vana-clock,moon,all-ferry>
+- The Jeuno and Kazham airships side by side, on a dark background:  
+  <https://radmagelabs.com/ffxi/overlay.html?v=1&events=jeuno-kazham,kazham-jeuno&layout=horizontal&bg=semi>
+- The weather in Jugner Forest on a LandSandBoat server, without the branding line:  
+  <https://radmagelabs.com/ffxi/overlay.html?v=1&events=weather-jugner-forest&server=lsb&brand=0>
+
+### The address
+
+The dialog writes it for you. By hand, anything left out has its default, a value that isn't allowed falls back to it, and unknown timers are left out. Version 1 addresses keep working: timer ids are never renamed and these defaults never change.
+
+| Setting | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `v` | `1` | `1` | Version of the address format |
+| `events` | timer ids with commas between them, up to 24 | a few to start with | Which timers, in this order |
+| `server` | `retail`, `horizon`, `lsb` | `retail` | Whose rules apply, as with the pill on the page |
+| `holidays` | `no`, `yes` | `no` | Guild holidays (not on Retail) |
+| `layout` | `vertical`, `horizontal`, `compact` | `vertical` | How the timers are arranged |
+| `bg` | `transparent`, `semi`, `solid` | `transparent` | Background behind the timers |
+| `bgcolor` | 3 or 6 hex digits, without # | `0b0d12` | Background color for semi and solid |
+| `opacity` | 0 to 100 | `60` | How solid the semi background is, in percent |
+| `font` | 10 to 72 | `20` | Text size in pixels |
+| `color` | 3 or 6 hex digits, without # | `ffffff` | Text color |
+| `accent` | 3 or 6 hex digits, without # | the tracker's | Color of running timers, icons and the heading |
+| `gap` | 0 to 60 | `8` | Space between timers in pixels |
+| `pad` | 0 to 60 | `8` | Space around the timers in pixels |
+| `labels` | `1`, `0` | `1` | Timer names |
+| `details` | `1`, `0` | `1` | The second line: the place, the weather and the like |
+| `icons` | `1`, `0` | `1` | Icons |
+| `heading` | `1`, `0` | `0` | The tracker's name on top |
+| `fx` | `shadow`, `outline`, `none` | `shadow` | Shadow or outline that keeps text readable over a game |
+| `rows` | 1 to 10 | `3` | How many entries each list shows |
+| `brand` | `1`, `0` | `1` | The small radmagelabs.com line |
+
+The timers, by id:
+
+- **Vana'diel:** `vana-clock`, `vana-day`, `moon`
+- **Resets:** `jp-midnight`, `conquest-tally`
+- **RSE:** `rse`, `rse-next`, and one for each race, such as `rse-mithra` or `rse-male-hume`
+- **Ships:** `all-airship`, `all-ferry`, `all-manaclipper`, `all-barge`, and each route, such as `jeuno-kazham` or `selbina-mhaura`
+- **Guilds and shops:** `all-guilds`, and each one, such as `guild-cooking-windurst-waters` or `shop-tenshodo-norg`
+- **Weather:** `weather-` and the zone's name, such as `weather-jugner-forest`
+
+To find an id, tick the timer in the dialog and look at the address.
+
+### Good to know
+
+- Retail's worked-out weather times say Experimental in an overlay, and a zone with only a daily forecast says Likely with what else can come up. [How far to trust these times](#retail-weather-times) is below.
+- Like the page, an overlay goes by the clock of the computer it runs on.
+- Alarms, stars, trips, NMs and the planner stay on the page.
+- A small radmagelabs.com line is shown by default. Turn off **Show RadMage Labs branding** (`brand=0`) and it is gone, with no space left in its place.
+- An overlay stores nothing and contacts only the site it came from: it loads its files, then asks for its own address every six hours to see whether there is a newer version. It is kept out of search results.
+
 ## Accuracy
 
 Every time on the page is worked out from your device's clock, so keep it set to update automatically. One Earth second is 25 Vana'diel seconds: a clock two minutes off puts every Vana'diel time 50 minutes off.
@@ -187,6 +256,8 @@ No dependencies. The tests cover the clock, moon, RSE, resets, every ship schedu
 `tests/retail-weather.mjs` holds the tests of retail's weather schedule, which `tests/run.mjs` runs: the seven timed changes with and without the delay, every change and every day's names in every zone against the Python program (`tests/fixtures/retail-weather-reference.json` has its checksums), the ends of days and cycles, and that HorizonXI and LSB still give the answers v1.0.3 gave.
 
 `tests/smoke.mjs` opens the page in headless Chrome over its DevTools protocol (`CHROME=<path>` picks the browser) with empty storage, after a reload, and with saved data from v0.8. It checks that every file loads, nothing comes from another site, nothing logs an error, and the main controls work. `tests/app.mjs` covers what the page does over time and with real input: typed dates, keyboard focus, storage that fails, alarms, Discord posts, several tabs, NM windows, sleep and wake, and the calendars; `node tests/app.mjs alarms` runs one part. Both start Chrome through `tests/browser.mjs`, which holds every request the page makes, so a test can't reach Discord or any other site, and fails if the page tries. GitHub Actions runs all three on every push and pull request (`.github/workflows/test.yml`).
+
+`tests/streamer.mjs` holds the tests of Streamer Mode, which `tests/run.mjs` runs: the address format, that no timer id is ever lost, that an overlay left running and a freshly opened one always agree, and the README's examples and settings table. `streamer-core.js`, `streamer-dialog.js` and `overlay.js` are the same in every RadMage Labs tracker, each with its own copy; `streamer-source.js` is this page's own and takes every answer from `vana.js`.
 
 `store.js` checks saved settings and alarms before the page uses them. Anything it can't use is repaired or reset on its own, and from a list only the bad entries go. The tests run it on damaged data of many kinds and on `tests/fixtures/v0.8-storage.json`, saved data from v0.8, which has to come back unchanged.
 
