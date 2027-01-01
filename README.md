@@ -4,7 +4,7 @@ A Vana'diel clock and schedule board for Final Fantasy XI: the time, the moon, e
 
 **Use it: [radmagelabs.com/ffxi](https://radmagelabs.com/ffxi/)** (also at [radmageirl.github.io/ffxi-timer](https://radmageirl.github.io/ffxi-timer/))
 
-![ffxi-timer in the Vana'diel theme: the clock on Earthsday 10:50 with a 74% waning moon, and the airship board with Jeuno to Kazham and Windurst to Jeuno boarding](screenshots/ffxi-timer-vana.png)
+![ffxi-timer v1.2.0 in the Vana'diel theme: streamer mode in the links at the top, the clock on Earthsday 10:50 with a 74% waning moon, and the airship board with Jeuno to Kazham and Windurst to Jeuno boarding](screenshots/ffxi-timer-vana.png)
 
 It is a plain HTML page with no build step and no server. Everything is worked out in the browser from the Earth clock. Nothing is sent anywhere except alarm posts to a Discord webhook if you set one, and the only thing fetched is the news bar's headlines, from the same site, while the bar is open. ([Streamer Mode](#streamer-mode) overlays are a page of their own; what they ask for is described there.) Settings, starred routes and alarms stay in that browser's local storage.
 
