@@ -111,6 +111,8 @@ It is a plain HTML page with no build step and no server. Everything is worked o
 
 Overlays for OBS, or any other program with a browser source: the Vana'diel clock, day and moon, JP midnight and the conquest tally, RSE, every airship, ferry and boat, every guild and shop, and the weather of any zone. Open **streamer mode** at the top of the page (at some window widths only at the bottom), pick timers and a look, watch the live preview, and copy the address. Everything is in that address. There is no account and nothing to install, nothing is saved, and every browser source can have its own.
 
+![Streamer Mode open over the page, in the Vana'diel theme: Vana'diel time, day, moon phase and the next airships picked and in order, for Retail, the layout, background and text size under the live preview of the overlay, the recommended source size, the overlay address, and the Copy OBS URL button](screenshots/streamer-mode.png)
+
 ### Add it to OBS
 
 1. In Streamer Mode, press **Copy OBS URL**, and note the recommended width and height shown under the preview.
