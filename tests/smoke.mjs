@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch, serve, root, sleep } from './browser.mjs';
+import { previewCheck } from './streamer-preview.mjs';
 
 export { serve };
 export const FIXTURE = JSON.parse(readFileSync(join(root, 'tests/fixtures/v0.8-storage.json'), 'utf8'));
@@ -115,6 +116,8 @@ export const FIXTURE_CLOCK = Date.UTC(2026, 9, 24, 12, 1);
 // The whole run against one browser tab: { load, evaluate, clock, errors } and `sent`, the list its guard
 // keeps of requests meant for other sites. A driver without that guard is turned away, since the saved data
 // has a webhook in it.
+/** Timers that make an overlay taller than the preview's box. */
+const MANY = 'vana-clock,jp-midnight,conquest-tally,rse,all-ferry,all-airship,all-guilds';
 export async function run(browser, site, { fixtureClock = FIXTURE_CLOCK } = {}) {
   if (!Array.isArray(browser.sent)) throw new Error('this browser driver has no guard against reaching other sites; see tests/browser.mjs');
   const results = [];
@@ -133,6 +136,20 @@ export async function run(browser, site, { fixtureClock = FIXTURE_CLOCK } = {}) 
   await browser.load(site.url);
   record(await browser.evaluate(CHECKS.fixture(FIXTURE)));
   await browser.clock(null);
+  // Streamer Mode: a preview taller than its box, with scroll bars that take width and ones that do not.
+  // Without the saved data: its alarms would come due by the real clock and post to its webhook.
+  await browser.evaluate('localStorage.clear(); return 1');
+  const page = {
+    eval: (expression) => browser.evaluate(`return (${expression.replace(/;\s*$/, '')})`),
+    async waitFor(expression, timeout = 8000) { for (const end = Date.now() + timeout; !(await page.eval(expression));) { if (Date.now() > end) throw new Error(`waited for ${expression}`); await sleep(50); } },
+  };
+  for (const [width, height, mobile] of [[1280, 900, false], [390, 560, false], [390, 560, true]]) {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+    await browser.load(site.url);
+    const name = `Streamer Mode: at ${width} x ${height}${mobile ? ' on a phone' : ''} a tall preview scrolls up and down and never sideways`;
+    try { await previewCheck(page, { many: MANY, few: 'jp-midnight', bars: !mobile }); results.push([name, true, '']); } catch (e) { results.push([name, false, e.message]); }
+  }
+  await browser.send('Emulation.clearDeviceMetricsOverride');
   results.push(['no request is made to Discord or any other site', browser.sent.length === 0, browser.sent.map((r) => `${r.method} ${r.url}`).join(', ')]);
   const errors = browser.errors.filter((e) => !harmless(e));
   results.push(['no errors or warnings in the console', errors.length === 0, errors.slice(0, 3).join(' | ')]);
