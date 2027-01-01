@@ -91,7 +91,8 @@ async function withPage(block, { store = {}, before = '', at = START, discord } 
       await tab.before(STAGE + before);
       tab.run = (body) => tab.evaluate(PAGE + body);
       // On a busy machine the page can take longer than the wait, so it also waits until the lists are filled.
-      const drawn = () => until(() => tab.evaluate(`return location.pathname !== '/' || (document.readyState === 'complete' && !!document.querySelector('#routes .icon-btn') && /\\d/.test(document.getElementById('v-time').textContent))`), (x) => x, 15000);
+      // The NMs come last: the page works out every zone's weather first, a little at a time.
+      const drawn = () => until(() => tab.evaluate(`return location.pathname !== '/' || (document.readyState === 'complete' && !!document.querySelector('#routes .icon-btn') && !!document.querySelector('#nm-body tr') && /\\d/.test(document.getElementById('v-time').textContent))`), (x) => x, 15000);
       const { load, reload } = tab;
       tab.load = async (...a) => { await load(...a); await drawn(); };
       tab.reload = async (...a) => { await reload(...a); await drawn(); };
