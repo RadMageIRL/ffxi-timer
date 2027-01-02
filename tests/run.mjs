@@ -1004,6 +1004,7 @@ test('the header, footer and About have Share and link to the Issues page and Bu
   assert.equal(links('https://github.com/RadMageIRL/ffxi-timer/issues'), 3);
   assert.equal(links('https://buymeacoffee.com/radmageirl'), 3);
   assert.equal(html.split(' data-share').length - 1, 3);
+  assert.match(html.slice(html.indexOf('<footer')), /<a href="https:\/\/radmagelabs\.com\/streamer-tools\/" title="[^"]+">Streamer Tools<\/a>/);
   // Share passes the canonical address, and the tagline keeps its RadMage Labs link, with Streamer Mode after it.
   assert.ok(html.includes('<link rel="canonical" href="https://radmagelabs.com/ffxi/">'));
   assert.match(html, /<span class="tagline">v[\d.]+ · vana'diel clock · <a href="https:\/\/radmagelabs\.com\/">RadMage Labs<\/a><span class="streamer-entry"> · <button [^>]*data-streamer[^>]*>streamer mode<\/button><\/span><\/span>/);
@@ -1088,7 +1089,8 @@ test('the news bar starts closed and its setting is per tab', () => {
 // The newest version heading in the changelog is the version everywhere else.
 const VERSION = /^## v(\d+\.\d+(?:\.\d+)?) /m.exec(repoFile('CHANGELOG.md'))[1];
 test(`the page, the About dialog and the README all say v${VERSION}, the newest version in the changelog`, () => {
-  assert.ok(html.includes(`<title>FFXI Timer v${VERSION} - `));
+  // No version in the title: it would be old in search results.
+  assert.ok(html.includes("<title>FFXI Timer: Weather, Moon Phases, Ships &amp; Vana'diel Clock</title>"));
   assert.ok(html.includes(`<span class="tagline">v${VERSION} · `));
   assert.ok(html.includes(`<h2 id="about-title">ffxi-timer v${VERSION}</h2>`));
   assert.match(repoFile('README.md'), new RegExp(`^# ffxi-timer v${VERSION.replace(/\./g, '\\.')}\\r?\\n`));

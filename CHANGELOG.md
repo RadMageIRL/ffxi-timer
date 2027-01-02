@@ -2,6 +2,10 @@
 
 Every version of ffxi-timer and what changed in it, newest first. Dates are the day I released each one.
 
+## Since v1.2.1
+
+- A link to [Streamer Tools](https://radmagelabs.com/streamer-tools/), the page with the overlays of all my trackers, in the footer. The title and description for search results are shorter. No timer changed.
+
 ## v1.2.1 (2027-01-01)
 
 Fixed
